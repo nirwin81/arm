@@ -545,7 +545,7 @@ fn write_to_destination_dir_mirrors_structure() {
     assert!(text.contains("originals are not changed"), "{text}");
     assert!(text.contains("Integrity check: passed"), "{text}");
 
-    let saved = out.join("Artist/Album/01.flac");
+    let saved = out.join("Artist").join("Album").join("01.flac");
     assert!(
         text.contains(&format!("Saved  : {}", saved.display())),
         "{text}"
@@ -737,7 +737,7 @@ fn test_run_changes_nothing_and_predicts_summary() {
     assert!(
         text.contains(&format!(
             "would be saved to {}",
-            out_dir.join("A/a.flac").display()
+            out_dir.join("A").join("a.flac").display()
         )),
         "{text}"
     );
