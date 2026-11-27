@@ -1,0 +1,44 @@
+[package]
+name = "arm"
+version = "0.1.0"
+edition = "2024"
+description = "Inspect, compare and convert the ratings stored in audio files"
+license = "GPL-3.0-or-later"
+authors = ["InfiniteSnails"]
+readme = "README.md"
+keywords = ["audio", "rating", "tags", "id3", "flac"]
+categories = ["command-line-utilities", "multimedia::audio"]
+# repository = "https://github.com/<owner>/arm"
+
+[dependencies]
+lofty = "0.25.5"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Debian package (`cargo deb`), see packaging/README.md.
+[package.metadata.deb]
+maintainer = "InfiniteSnails <InfiniteSnails@gmail.com>"
+copyright = "InfiniteSnails"
+license-file = ["LICENSE", "0"]
+section = "sound"
+priority = "optional"
+extended-description = """\
+arm reads every rating-like field in audio files (ID3v2 POPM/TXXX, Vorbis \
+comments, APE and MP4 tags), guesses which player wrote each one, lists files \
+whose ratings disagree, and converts ratings between players' formats with an \
+integrity check after every write."""
+assets = [
+    ["target/release/arm", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/arm/README.md", "644"],
+]
+
+# RPM package (`cargo generate-rpm`), see packaging/README.md.
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/arm", dest = "/usr/bin/arm", mode = "755" },
+    { source = "LICENSE", dest = "/usr/share/licenses/arm/LICENSE", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/arm/README.md", mode = "644", doc = true },
+]

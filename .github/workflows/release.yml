@@ -1,0 +1,228 @@
+# Builds installers for every platform and attaches them to a GitHub Release.
+#
+#   Push a tag matching the Cargo.toml version, e.g.:
+#     git tag v0.1.0 && git push origin v0.1.0
+#   -> tests run, installers are built and smoke-tested, and a *draft* release
+#      is created with all files attached. Review it on GitHub, then publish.
+#
+#   Or run it by hand (Actions tab -> Release -> Run workflow) to build and
+#   test the installers without creating a release; they are kept as
+#   workflow artifacts.
+#
+# See packaging/README.md for details.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_DEB_VERSION: 3.8.0
+  CARGO_GENERATE_RPM_VERSION: 0.21.1
+  WIX_VERSION: 5.0.2
+
+jobs:
+  version:
+    name: Read version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      msi_version: ${{ steps.v.outputs.msi_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # MSI versions must be purely numeric (drop e.g. "-beta.1").
+          echo "msi_version=${version%%-*}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version (expected v$version)"
+            exit 1
+          fi
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  linux:
+    name: Linux (.deb, .rpm, .tar.gz)
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # A static musl binary runs on any x86_64 distro, old or new.
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          cargo install --locked "cargo-deb@$CARGO_DEB_VERSION" "cargo-generate-rpm@$CARGO_GENERATE_RPM_VERSION"
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Package
+        run: |
+          mkdir -p dist
+          cargo deb --no-build --target "$TARGET" --output dist/
+          cargo generate-rpm --target "$TARGET" --output dist/
+          staging="arm-$VERSION-x86_64-linux"
+          mkdir "$staging"
+          cp "target/$TARGET/release/arm" LICENSE README.md "$staging/"
+          tar -czf "dist/$staging.tar.gz" "$staging"
+          ls -l dist
+      - name: Smoke-test the .deb (Ubuntu)
+        run: |
+          sudo dpkg -i dist/*.deb
+          arm -V
+          arm -l | head -3
+          sudo dpkg -r arm
+      - name: Smoke-test the .rpm (Fedora)
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:42 \
+            sh -c 'dnf install -y /dist/*.rpm && arm -V && arm -l | head -3'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows (.msi, .zip)
+    needs: [version, test]
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      MSI_VERSION: ${{ needs.version.outputs.msi_version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked
+      - name: Install WiX
+        run: |
+          dotnet tool install --global wix --version $env:WIX_VERSION
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Package
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          wix build packaging/windows/arm.wxs -arch x64 `
+            -d Version=$env:MSI_VERSION `
+            -d BinDir="$env:GITHUB_WORKSPACE\target\release" `
+            -d SourceDir="$env:GITHUB_WORKSPACE" `
+            -o "dist/arm-$env:VERSION-x86_64.msi"
+          $staging = "arm-$env:VERSION-x86_64-windows"
+          New-Item -ItemType Directory $staging | Out-Null
+          Copy-Item target/release/arm.exe, LICENSE, README.md $staging
+          Compress-Archive -Path $staging -DestinationPath "dist/$staging.zip"
+          Get-ChildItem dist
+      - name: Smoke-test the .msi
+        run: |
+          $msi = (Get-ChildItem dist/*.msi).FullName
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 50; exit $p.ExitCode }
+          & "$env:ProgramFiles\arm\arm.exe" -V
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $path = [Environment]::GetEnvironmentVariable("PATH", "Machine")
+          if ($path -notlike "*$env:ProgramFiles\arm*") { Write-Error "arm was not added to PATH"; exit 1 }
+          $p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS (.pkg, .tar.gz)
+    needs: [version, test]
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - name: Build a universal binary (Intel + Apple Silicon)
+        run: |
+          cargo build --release --locked --target x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          mkdir -p dist build
+          lipo -create -output build/arm \
+            target/x86_64-apple-darwin/release/arm \
+            target/aarch64-apple-darwin/release/arm
+          lipo -info build/arm
+      - name: Package
+        run: |
+          mkdir -p pkgroot/usr/local/bin
+          cp build/arm pkgroot/usr/local/bin/arm
+          pkgbuild --root pkgroot \
+            --identifier io.github.nirwin81.arm \
+            --version "$VERSION" \
+            --install-location / \
+            "dist/arm-$VERSION-macos-universal.pkg"
+          staging="arm-$VERSION-macos-universal"
+          mkdir "$staging"
+          cp build/arm LICENSE README.md "$staging/"
+          tar -czf "dist/$staging.tar.gz" "$staging"
+          ls -l dist
+      - name: Smoke-test the .pkg
+        run: |
+          sudo installer -pkg dist/*.pkg -target /
+          /usr/local/bin/arm -V
+          /usr/local/bin/arm -l | head -3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Create draft release
+    if: github.ref_type == 'tag'
+    needs: [version, linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: arm ${{ needs.version.outputs.version }}
+          generate_release_notes: true
+          files: dist/*

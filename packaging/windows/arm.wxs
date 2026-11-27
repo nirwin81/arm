@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Windows installer (.msi) for arm, built with the WiX Toolset v5:
+
+    wix build packaging/windows/arm.wxs -arch x64 ^
+      -d Version=0.1.0 -d BinDir=target\release -d SourceDir=. ^
+      -o arm-0.1.0-x86_64.msi
+
+  Installs arm.exe to "C:\Program Files\arm" and adds that folder to the
+  system PATH so `arm` works from any new terminal. Uninstalling removes both.
+
+  UpgradeCode must never change: it is how Windows recognises a newer arm
+  installer as an upgrade of an installed one.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="arm"
+           Manufacturer="nirwin81"
+           Version="$(var.Version)"
+           UpgradeCode="94CAE367-45F6-48C7-BE41-D9EA3AE27B4E"
+           Scope="perMachine"
+           Language="1033">
+    <SummaryInformation Description="Inspect, compare and convert the ratings stored in audio files" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of arm is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="arm">
+        <Component Id="ArmExe">
+          <File Id="ArmExeFile" Source="$(var.BinDir)\arm.exe" KeyPath="yes" />
+          <Environment Id="AddToPath"
+                       Name="PATH"
+                       Value="[INSTALLFOLDER]"
+                       Action="set"
+                       Part="last"
+                       System="yes"
+                       Permanent="no" />
+        </Component>
+        <Component Id="ArmDocs">
+          <File Id="LicenseFile" Source="$(var.SourceDir)\LICENSE" Name="LICENSE.txt" KeyPath="yes" />
+          <File Id="ReadmeFile" Source="$(var.SourceDir)\README.md" Name="README.md" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="arm">
+      <ComponentRef Id="ArmExe" />
+      <ComponentRef Id="ArmDocs" />
+    </Feature>
+  </Package>
+</Wix>
