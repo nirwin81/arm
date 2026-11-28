@@ -8,7 +8,7 @@ authors = ["InfiniteSnails"]
 readme = "README.md"
 keywords = ["audio", "rating", "tags", "id3", "flac"]
 categories = ["command-line-utilities", "multimedia::audio"]
-# repository = "https://github.com/<owner>/arm"
+# repository = "https://github.com/nirwin81/arm"
 
 [dependencies]
 lofty = "0.25.5"

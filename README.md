@@ -25,7 +25,8 @@ arm -l
   -c           Check the rating stored in each file and report which
                audio player(s) most likely set it
   -cd          List only files with several ratings that differ,
-               showing each rating like -c (not with -c)
+               showing each rating and the application that
+               likely set it (not with -c)
   -w <N>       Write each file's rating to location number N, converted
                to that location's scale, then verify the file
   -l           List every known rating location with its number
@@ -60,7 +61,7 @@ $ arm -sd ~/Music -c -sr 6
 
 `-cd` lists only files with two or more ratings that aren't effectively the same, and shows all of their ratings in the same format as `-c`. Ratings are compared as 0–5 stars, so POPM 196, `RATING=80` and `FMPS_RATING=0.8` all count as 4 stars and don't differ. As with `-w`, 0 (unrated) values are ignored, and so are values that can't be interpreted. They still appear in a listed file's ratings but are never compared. With `-sr`, only ratings in that location are compared, for example to find files with several POPM frames that disagree. The summary counts files with differing ratings, files with consistent ratings, and files without a rating.
 
-`-cd` is a report only and never changes what `-c` or `-w` do. It runs as a separate pass at the start of the command, before any file is changed, so it shows the ratings as they were. When it's combined with `-w` (or `-t`), its listing is printed first, followed by a divider line and then the normal output.
+`-cd` is a report only and never changes what `-w` does. It runs as a separate pass at the start of the command, before any file is changed, so it shows the ratings as they were. When it's combined with `-w` (or `-t`), its listing is printed first, followed by a divider line and then the normal output.
 
 ```
 $ arm -sd ~/Music -cd

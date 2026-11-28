@@ -35,16 +35,20 @@
                        System="yes"
                        Permanent="no" />
         </Component>
-        <Component Id="ArmDocs">
+        <!-- One component per unversioned file, so WiX can auto-generate their GUIDs. -->
+        <Component Id="ArmLicense">
           <File Id="LicenseFile" Source="$(var.SourceDir)\LICENSE" Name="LICENSE.txt" KeyPath="yes" />
-          <File Id="ReadmeFile" Source="$(var.SourceDir)\README.md" Name="README.md" />
+        </Component>
+        <Component Id="ArmReadme">
+          <File Id="ReadmeFile" Source="$(var.SourceDir)\README.md" Name="README.md" KeyPath="yes" />
         </Component>
       </Directory>
     </StandardDirectory>
 
     <Feature Id="Main" Title="arm">
       <ComponentRef Id="ArmExe" />
-      <ComponentRef Id="ArmDocs" />
+      <ComponentRef Id="ArmLicense" />
+      <ComponentRef Id="ArmReadme" />
     </Feature>
   </Package>
 </Wix>
