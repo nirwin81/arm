@@ -13,8 +13,13 @@ const AUDIO_EXTENSIONS: &[&str] = &[
 pub fn is_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| AUDIO_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(e)))
+        .map(is_audio_extension)
         .unwrap_or(false)
+}
+
+/// True if `ext` (without the dot, any case) is one the tool processes.
+pub fn is_audio_extension(ext: &str) -> bool {
+    AUDIO_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(ext))
 }
 
 /// Recursively collect audio files under `dir`, sorted for stable output.
