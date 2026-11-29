@@ -1,7 +1,7 @@
 # Builds installers for every platform and attaches them to a GitHub Release.
 #
 #   Push a tag matching the Cargo.toml version, e.g.:
-#     git tag v0.1.0 && git push origin v0.1.0
+#     git tag v0.1.1 && git push origin v0.1.1
 #   -> tests run, installers are built and smoke-tested, and a *draft* release
 #      is created with all files attached. Review it on GitHub, then publish.
 #

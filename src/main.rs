@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use cli::{Args, Command, Source};
+use cli::{Args, Command, ListFormat, Source};
 use integrity::Outcome;
 use rating::{ALL_LOCATIONS, FileTags, Location, RatingFinding};
 use write::SourceDecision;
@@ -43,15 +43,21 @@ fn run(args: &Args) -> u8 {
     if args.list {
         print_locations();
     }
+    if let Some(format) = &args.list_format {
+        if args.list {
+            println!();
+        }
+        print_format_locations(format);
+    }
     // The parser guarantees a source whenever -c, -cd or -w is given.
     let Some(source) = args
         .source
         .as_ref()
-        .filter(|_| args.check || args.check_differ || args.write.is_some())
+        .filter(|_| args.check || args.check_differ || !args.write.is_empty())
     else {
         return EXIT_OK;
     };
-    if args.list {
+    if args.list || args.list_format.is_some() {
         println!();
     }
     if args.test {
@@ -64,12 +70,32 @@ fn run(args: &Args) -> u8 {
             loc.describe()
         );
     }
-    if let Some(loc) = args.write {
-        println!(
+    match (&args.write.targets[..], args.write.default) {
+        ([], None) => {}
+        ([], Some(loc)) => println!(
             "Writing ratings to location {}: {}",
             loc.number(),
             loc.describe()
-        );
+        ),
+        (targets, default) => {
+            println!("Writing ratings to:");
+            for t in targets {
+                println!(
+                    "  .{} files: location {}: {}",
+                    t.ext,
+                    t.location.number(),
+                    t.location.describe()
+                );
+            }
+            match default {
+                Some(loc) => println!(
+                    "  other files: location {}: {}",
+                    loc.number(),
+                    loc.describe()
+                ),
+                None => println!("  other files: skipped"),
+            }
+        }
     }
     if let Some(dd) = &args.dest_dir {
         if dd.exists() && !dd.is_dir() {
@@ -103,7 +129,7 @@ fn run(args: &Args) -> u8 {
             }
         );
     }
-    if args.only.is_some() || args.write.is_some() {
+    if args.only.is_some() || !args.write.is_empty() {
         println!();
     }
 
@@ -119,7 +145,7 @@ fn run(args: &Args) -> u8 {
         files: files.len(),
         ..Summary::default()
     };
-    let main_pass = args.check || args.write.is_some();
+    let main_pass = args.check || !args.write.is_empty();
 
     // -cd is a report on the files as they are before anything is changed,
     // so it runs as its own pass first and never influences the writes.
@@ -192,20 +218,30 @@ fn run(args: &Args) -> u8 {
                 println!("{}", path.display());
             }
 
-            if let Some(target) = args.write {
+            if !args.write.is_empty() {
                 let dest = args
                     .dest_dir
                     .as_deref()
                     .map(|dd| destination(source, dd, path));
-                let status = match &dest {
-                    Some(d) if d.exists() && !args.dest_replace => {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase);
+                let target = args.write.location_for(ext.as_deref());
+                let status = match (target, &dest) {
+                    (None, _) => {
+                        let why = Skip::NoTarget(ext);
+                        println!("  Write  : skipped - {}", why.describe());
+                        WriteStatus::Skipped(why)
+                    }
+                    (Some(_), Some(d)) if d.exists() && !args.dest_replace => {
                         println!(
                             "  Write  : skipped - {} already exists (use -dr to replace it)",
                             d.display()
                         );
                         WriteStatus::Skipped(Skip::DestinationExists)
                     }
-                    _ => write_file(
+                    (Some(target), _) => write_file(
                         path,
                         dest.as_deref(),
                         &tags,
@@ -291,6 +327,9 @@ enum WriteStatus {
 #[derive(Clone, PartialEq, Eq)]
 enum Skip {
     DestinationExists,
+    /// `-w` gives no location for this file extension (lower case; `None`
+    /// if the file has no extension).
+    NoTarget(Option<String>),
     /// The file format can't hold the target tag type (message from `write`).
     Unsupported(String),
     NoRating,
@@ -301,6 +340,8 @@ impl Skip {
     fn describe(&self) -> String {
         match self {
             Skip::DestinationExists => "destination file already exists (use -dr)".into(),
+            Skip::NoTarget(Some(ext)) => format!("-w gives no location for .{ext} files"),
+            Skip::NoTarget(None) => "-w gives no location for files without an extension".into(),
             Skip::Unsupported(why) => why.clone(),
             Skip::NoRating => "no rating to convert".into(),
             Skip::Unrated => "source rating is 0 (unrated)".into(),
@@ -367,7 +408,7 @@ fn print_summary(s: &Summary, args: &Args, code: u8) {
         row("Consistent ratings", s.cd_consistent, "");
         row("Without a rating", s.cd_without, "");
     }
-    if args.write.is_some() {
+    if !args.write.is_empty() {
         let where_ = match (&args.dest_dir, args.test) {
             (Some(dd), false) => format!(
                 "  (integrity check passed; saved under {}, originals unchanged)",
@@ -867,6 +908,26 @@ fn print_locations() {
     println!("Known rating locations (use the number with -sr):");
     for loc in ALL_LOCATIONS {
         println!("{:>4}  {}", loc.number(), loc.describe());
+    }
+}
+
+/// Print the known rating locations for one audio format, keeping their
+/// global numbers, and mark those `-w` can't write in that format.
+fn print_format_locations(format: &ListFormat) {
+    println!(
+        "Known rating locations in .{} files ({:?} format; use the number with -sr):",
+        format.ext, format.file_type
+    );
+    let mut read_only = false;
+    for loc in rating::locations_for(format.file_type) {
+        let writable = write::is_writable_location(loc)
+            && write::unsupported_reason(format.file_type, loc).is_none();
+        read_only |= !writable;
+        let mark = if writable { "" } else { "  [read only]" };
+        println!("{:>4}  {}{mark}", loc.number(), loc.describe());
+    }
+    if read_only {
+        println!("[read only]: checked by -c, -cd and -sr, but can't be the target of -w");
     }
 }
 

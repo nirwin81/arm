@@ -18,7 +18,7 @@ use lofty::ogg::OggPictureStorage;
 use lofty::ogg::tag::VorbisComments;
 use lofty::picture::{Picture, PictureInformation};
 use lofty::probe::Probe;
-use lofty::tag::ItemValue;
+use lofty::tag::{ItemValue, TagType};
 
 /// One rating value found in a file.
 #[derive(Debug, Clone, PartialEq)]
@@ -163,6 +163,42 @@ pub fn file_type(path: &Path) -> Result<FileType, Box<dyn Error>> {
         .guess_file_type()?
         .file_type()
         .ok_or("unrecognised audio format")?)
+}
+
+/// The audio format for a file extension such as `mp3` or `.flac` (any
+/// case), if it is one the tool processes.
+pub fn format_for_extension(ext: &str) -> Option<FileType> {
+    let ext = ext.strip_prefix('.').unwrap_or(ext);
+    if !crate::scan::is_audio_extension(ext) {
+        return None;
+    }
+    if ext.eq_ignore_ascii_case("oga") {
+        return Some(FileType::Vorbis);
+    }
+    FileType::from_ext(ext)
+}
+
+/// The tag types `load_tags` reads ratings from for each format. Keep this in
+/// step with the `match` in `load_tags`.
+pub fn tags_read(file_type: FileType) -> &'static [TagType] {
+    match file_type {
+        FileType::Mpeg | FileType::Ape | FileType::Mpc => &[TagType::Id3v2, TagType::Ape],
+        FileType::Flac => &[TagType::Id3v2, TagType::VorbisComments],
+        FileType::Mp4 => &[TagType::Mp4Ilst],
+        FileType::Vorbis | FileType::Opus | FileType::Speex => &[TagType::VorbisComments],
+        FileType::WavPack => &[TagType::Ape],
+        FileType::Wav | FileType::Aiff | FileType::Aac => &[TagType::Id3v2],
+        _ => &[],
+    }
+}
+
+/// The known rating locations the tool reads in files of this format.
+pub fn locations_for(file_type: FileType) -> Vec<Location> {
+    let tags = tags_read(file_type);
+    ALL_LOCATIONS
+        .into_iter()
+        .filter(|&l| tags.contains(&crate::write::tag_type(l)))
+        .collect()
 }
 
 /// Read all rating-capable tags from the file at `path`.
@@ -536,6 +572,38 @@ fn interpret(value: &str, scale: Scale) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extensions_map_to_formats() {
+        assert_eq!(format_for_extension("mp3"), Some(FileType::Mpeg));
+        assert_eq!(format_for_extension(".FLAC"), Some(FileType::Flac));
+        assert_eq!(format_for_extension("oga"), Some(FileType::Vorbis));
+        assert_eq!(format_for_extension("m4a"), Some(FileType::Mp4));
+        assert_eq!(format_for_extension("jpg"), None);
+        assert_eq!(format_for_extension(""), None);
+        // Known to lofty but not processed by the tool.
+        assert_eq!(format_for_extension("3gp"), None);
+    }
+
+    #[test]
+    fn locations_per_format() {
+        let mp3 = locations_for(FileType::Mpeg);
+        assert!(mp3.contains(&Location::Id3v2Popm));
+        assert!(mp3.contains(&Location::Ape(TextKey::Plain)));
+        assert!(!mp3.contains(&Location::Vorbis(TextKey::Plain)));
+        assert!(!mp3.contains(&Location::Mp4Rate));
+
+        let flac = locations_for(FileType::Flac);
+        assert!(flac.contains(&Location::Vorbis(TextKey::Fmps)));
+        assert!(flac.contains(&Location::Id3v2Popm));
+        assert!(!flac.contains(&Location::Ape(TextKey::Plain)));
+
+        assert_eq!(
+            locations_for(FileType::Mp4).len(),
+            5,
+            "rate atom plus four freeform keys"
+        );
+    }
 
     #[test]
     fn location_numbers_round_trip() {

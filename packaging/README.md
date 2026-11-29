@@ -62,12 +62,12 @@ cargo generate-rpm
 
 # Windows installer (needs: dotnet tool install --global wix --version 5.0.2)
 cargo build --release
-wix build packaging/windows/arm.wxs -arch x64 -d Version=0.1.0 -d BinDir=target\release -d SourceDir=. -o arm.msi
+wix build packaging/windows/arm.wxs -arch x64 -d Version=0.1.1 -d BinDir=target\release -d SourceDir=. -o arm.msi
 
 # macOS package
 cargo build --release
 mkdir -p pkgroot/usr/local/bin && cp target/release/arm pkgroot/usr/local/bin/
-pkgbuild --root pkgroot --identifier io.github.nirwin81.arm --version 0.1.0 --install-location / arm.pkg
+pkgbuild --root pkgroot --identifier io.github.nirwin81.arm --version 0.1.1 --install-location / arm.pkg
 ```
 
 ## Tool versions

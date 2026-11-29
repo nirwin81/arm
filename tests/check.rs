@@ -258,6 +258,40 @@ fn list_locations_alone() {
 }
 
 #[test]
+fn list_locations_for_format() {
+    let out = arm(&["-lf", "flac"]);
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("Known rating locations in .flac files"), "{text}");
+    assert!(text.contains("   6  Vorbis comment FMPS_RATING"), "{text}");
+    // Location 9 has no fixed field name, so -w can't target it.
+    assert!(text.contains("   9  Vorbis comment <other field"), "{text}");
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("   9 ") && l.ends_with("[read only]")),
+        "{text}"
+    );
+    assert!(!text.contains("APE item"), "{text}");
+    assert!(!text.contains("MP4"), "{text}");
+
+    let text = stdout(&arm(&["-lf", ".MP3"]));
+    assert!(text.contains("   1  ID3v2 POPM frame"), "{text}");
+    assert!(text.contains("  12  APE item RATING"), "{text}");
+    assert!(!text.contains("Vorbis comment"), "{text}");
+
+    // Printed before the report when combined with an action.
+    let dir = work_dir("lf_combined");
+    let path = copy_fixture("silence.flac", &dir, "song.flac");
+    let text = stdout(&arm(&["-sf", path.to_str().unwrap(), "-c", "-lf", "flac"]));
+    let list_at = text.find("Known rating locations in .flac").unwrap();
+    let report_at = text.find("song.flac").unwrap();
+    assert!(list_at < report_at, "{text}");
+
+    assert_eq!(arm(&["-lf", "jpg"]).status.code(), Some(2));
+    assert_eq!(arm(&["-lf"]).status.code(), Some(2));
+}
+
+#[test]
 fn source_rating_limits_to_one_location() {
     let dir = work_dir("flac_sr");
     let path = copy_fixture("silence.flac", &dir, "song.flac");
@@ -310,7 +344,7 @@ fn write_converts_flac_rating_to_fmps() {
     tag.save_to_path(&path, WriteOptions::default()).unwrap();
     let p = path.to_str().unwrap();
 
-    let out = arm(&["-sf", p, "-w", "6"]);
+    let out = arm(&["-sf", p, "-w", "flac:6"]);
     let text = stdout(&out);
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(
@@ -328,7 +362,7 @@ fn write_converts_flac_rating_to_fmps() {
     assert!(text.contains("[raw value: 0.8]"), "{text}");
     assert!(text.contains("[raw value: 80]"), "{text}");
 
-    // Running again finds nothing to do.
+    // Running again (with the original bare-number form) finds nothing to do.
     let text = stdout(&arm(&["-sf", p, "-w", "6"]));
     assert!(
         text.contains("already holds 0.8; nothing written"),
@@ -350,7 +384,7 @@ fn write_mp3_popm_from_fmps_keeps_id3v23() {
         .unwrap();
     let p = path.to_str().unwrap();
 
-    let text = stdout(&arm(&["-sf", p, "-w", "1"]));
+    let text = stdout(&arm(&["-sf", p, "-w", "mp3:1"]));
     assert!(
         text.contains("3/5 from ID3v2 TXXX:FMPS_Rating -> location 1 as 128"),
         "{text}"
@@ -383,7 +417,7 @@ fn write_m4a_and_ogg() {
     ));
     ilst.save_to_path(&m4a, WriteOptions::default()).unwrap();
     // 15 = MP4 freeform FMPS_RATING
-    let text = stdout(&arm(&["-sf", m4a.to_str().unwrap(), "-w", "15"]));
+    let text = stdout(&arm(&["-sf", m4a.to_str().unwrap(), "-w", "m4a:15"]));
     assert!(text.contains("-> location 15 as 1.0"), "{text}");
     assert!(text.contains("Integrity check: passed"), "{text}");
     assert!(
@@ -396,7 +430,7 @@ fn write_m4a_and_ogg() {
     vc.push("FMPS_RATING".into(), "0.4".into());
     vc.save_to_path(&ogg, WriteOptions::default()).unwrap();
     // 8 = Vorbis comment RATING (written on the 0-100 scale)
-    let text = stdout(&arm(&["-sf", ogg.to_str().unwrap(), "-w", "8"]));
+    let text = stdout(&arm(&["-sf", ogg.to_str().unwrap(), "-w", "ogg:8"]));
     assert!(
         text.contains("2/5 from Vorbis comment FMPS_RATING -> location 8 as 40"),
         "{text}"
@@ -425,20 +459,31 @@ fn write_skips_unsupported_conflicting_and_unrated() {
     let flac = copy_fixture("silence.flac", &dir, "b.flac");
     copy_fixture("silence.flac", &dir, "c.flac");
 
-    // MP3 can't hold Vorbis comments.
-    let text = stdout(&arm(&["-sf", mp3.to_str().unwrap(), "-w", "6"]));
+    // MP3 can't hold Vorbis comments, which is caught before any file is read.
+    let out = arm(&["-sf", mp3.to_str().unwrap(), "-w", "mp3:6"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(
+        err.contains("-w can't write .mp3 files to location 6"),
+        "{err}"
+    );
+    assert!(err.contains("Mpeg files can't store Vorbis comment tags"), "{err}");
+    // A bare location isn't tied to an extension, so the file is skipped instead.
+    let out = arm(&["-sf", mp3.to_str().unwrap(), "-w", "6"]);
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(
         text.contains("skipped - Mpeg files can't store Vorbis comment tags"),
         "{text}"
     );
 
     // POPM says 4 stars, FMPS says 1: -sr picks the FMPS one.
-    let text = stdout(&arm(&["-sf", mp3.to_str().unwrap(), "-w", "4", "-sr", "2"]));
+    let text = stdout(&arm(&["-sf", mp3.to_str().unwrap(), "-w", "mp3:4", "-sr", "2"]));
     assert!(!text.contains("Note"), "{text}");
     assert!(text.contains("-> location 4 as 20"), "{text}");
     assert!(text.contains("Integrity check: passed"), "{text}");
     // Without -sr the first one found (POPM) is used, and that is logged.
-    let text = stdout(&arm(&["-sf", mp3.to_str().unwrap(), "-w", "4"]));
+    let text = stdout(&arm(&["-sf", mp3.to_str().unwrap(), "-w", "mp3:4"]));
     assert!(
         text.contains(
             "Note   : ratings disagree; using the first one found \
@@ -454,8 +499,13 @@ fn write_skips_unsupported_conflicting_and_unrated() {
     let mut vc = VorbisComments::default();
     vc.push("RATING".into(), "0".into());
     vc.save_to_path(&flac, WriteOptions::default()).unwrap();
-    let out = arm(&["-sd", dir.to_str().unwrap(), "-w", "6"]);
+    // Only .flac files get a location, so the .mp3 file is skipped.
+    let out = arm(&["-sd", dir.to_str().unwrap(), "-w", "flac:6"]);
     let text = stdout(&out);
+    assert!(
+        text.contains("skipped - -w gives no location for .mp3 files"),
+        "{text}"
+    );
     assert!(text.contains("source rating is 0 (unrated)"), "{text}");
     assert!(text.contains("skipped - no rating to convert"), "{text}");
     let summary = &text[text.find("\nSummary\n").expect("summary printed")..];
@@ -478,7 +528,7 @@ fn write_skips_unsupported_conflicting_and_unrated() {
         "{summary}"
     );
     assert!(
-        summary.contains("      Mpeg files can't store Vorbis comment tags       1\n"),
+        summary.contains("      -w gives no location for .mp3 files              1\n"),
         "{summary}"
     );
     assert!(
@@ -497,6 +547,57 @@ fn write_skips_unsupported_conflicting_and_unrated() {
 }
 
 #[test]
+fn write_several_formats_in_one_pass() {
+    let dir = work_dir("w_multi");
+    let mp3 = copy_fixture("silence.mp3", &dir, "a.mp3");
+    let mut tag = Id3v2Tag::new();
+    tag.insert(Frame::Popularimeter(PopularimeterFrame::new(
+        "no@email", 196, 0,
+    )));
+    tag.save_to_path(&mp3, WriteOptions::default()).unwrap();
+    let flac = copy_fixture("silence.flac", &dir, "b.flac");
+    let mut vc = VorbisComments::default();
+    vc.push("RATING".into(), "80".into());
+    vc.save_to_path(&flac, WriteOptions::default()).unwrap();
+    copy_fixture("silence.ogg", &dir, "c.ogg");
+
+    // 2 = ID3v2 TXXX:FMPS_RATING, 6 = Vorbis comment FMPS_RATING
+    let out = arm(&["-sd", dir.to_str().unwrap(), "-w", "mp3:2,FLAC:6"]);
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("  .mp3 files: location 2: ID3v2 TXXX:FMPS_RATING"), "{text}");
+    assert!(text.contains("  .flac files: location 6: Vorbis comment FMPS_RATING"), "{text}");
+    assert!(text.contains("-> location 2 as 0.8"), "{text}");
+    assert!(text.contains("-> location 6 as 0.8"), "{text}");
+    assert!(
+        text.contains("skipped - -w gives no location for .ogg files"),
+        "{text}"
+    );
+    assert!(text.contains("  Ratings written            2  "), "{text}");
+    assert!(text.contains("  Skipped                    1\n"), "{text}");
+    assert!(text.contains("  other files: skipped"), "{text}");
+
+    let text = stdout(&arm(&["-sf", mp3.to_str().unwrap(), "-c", "-sr", "2"]));
+    assert!(text.contains("[raw value: 0.8]"), "{text}");
+    let text = stdout(&arm(&["-sf", flac.to_str().unwrap(), "-c", "-sr", "6"]));
+    assert!(text.contains("[raw value: 0.8]"), "{text}");
+
+    // A bare number covers the other extensions: 8 = Vorbis comment RATING.
+    let out = arm(&["-sd", dir.to_str().unwrap(), "-w", "mp3:2,flac:6,8"]);
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("  other files: location 8: Vorbis comment RATING"), "{text}");
+    assert!(text.contains("skipped - no rating to convert"), "{text}");
+    assert!(!text.contains("gives no location"), "{text}");
+
+    // Bad -w values are usage errors.
+    let d = dir.to_str().unwrap();
+    for bad in ["mp3", "mp3:x", "jpg:1", "mp3:1,mp3:2", "ogg:14", "6,8", "9"] {
+        assert_eq!(arm(&["-sd", d, "-w", bad]).status.code(), Some(2), "{bad}");
+    }
+}
+
+#[test]
 fn write_with_check_and_list() {
     let dir = work_dir("w_combo");
     let path = copy_fixture("silence.flac", &dir, "song.flac");
@@ -510,7 +611,7 @@ fn write_with_check_and_list() {
         path.to_str().unwrap(),
         "-c",
         "-w",
-        "6",
+        "flac:6",
     ]));
     let list = text.find("Known rating locations").unwrap();
     let report = text.find("Vorbis comment RATING\n").unwrap();
@@ -535,7 +636,7 @@ fn write_to_destination_dir_mirrors_structure() {
         "-sd",
         src.to_str().unwrap(),
         "-w",
-        "6",
+        "flac:6",
         "-dd",
         out.to_str().unwrap(),
     ];
@@ -596,7 +697,7 @@ fn write_single_file_to_destination_dir() {
         "-sf",
         path.to_str().unwrap(),
         "-w",
-        "8",
+        "flac:8",
         "-dd",
         out.to_str().unwrap(),
     ]));
@@ -617,13 +718,13 @@ fn write_single_file_to_destination_dir() {
 fn destination_dir_usage_errors() {
     let dir = work_dir("w_dd_err");
     let d = dir.to_str().unwrap();
-    assert_eq!(arm(&["-sd", d, "-w", "6", "-dd", d]).status.code(), Some(2));
+    assert_eq!(arm(&["-sd", d, "-w", "flac:6", "-dd", d]).status.code(), Some(2));
     assert_eq!(arm(&["-sd", d, "-c", "-dd", "x"]).status.code(), Some(2));
-    assert_eq!(arm(&["-sd", d, "-w", "6", "-dr"]).status.code(), Some(2));
+    assert_eq!(arm(&["-sd", d, "-w", "flac:6", "-dr"]).status.code(), Some(2));
     let file = dir.join("not-a-dir");
     fs::write(&file, "x").unwrap();
     assert_eq!(
-        arm(&["-sd", d, "-w", "6", "-dd", file.to_str().unwrap()])
+        arm(&["-sd", d, "-w", "flac:6", "-dd", file.to_str().unwrap()])
             .status
             .code(),
         Some(2)
@@ -639,7 +740,7 @@ fn summary_for_single_file_write_with_notes() {
     vc.push("RATING:x@y".into(), "0.2".into());
     vc.save_to_path(&path, WriteOptions::default()).unwrap();
 
-    let out = arm(&["-sf", path.to_str().unwrap(), "-c", "-w", "6"]);
+    let out = arm(&["-sf", path.to_str().unwrap(), "-c", "-w", "flac:6"]);
     let text = stdout(&out);
     let summary = &text[text.find("\nSummary\n").expect("summary printed")..];
     assert!(
@@ -700,7 +801,7 @@ fn test_run_changes_nothing_and_predicts_summary() {
 
     // In place and with -dd: nothing on disk changes, no folders are created.
     let before = tree(&dir);
-    let text = stdout(&arm(&["-sd", src.to_str().unwrap(), "-w", "6", "-t"]));
+    let text = stdout(&arm(&["-sd", src.to_str().unwrap(), "-w", "flac:6", "-t"]));
     assert!(
         text.starts_with("TEST RUN: no files will be changed."),
         "{text}"
@@ -725,7 +826,7 @@ fn test_run_changes_nothing_and_predicts_summary() {
         "-sd",
         src.to_str().unwrap(),
         "-w",
-        "6",
+        "flac:6",
         "-dd",
         out_dir.to_str().unwrap(),
         "-t",
@@ -745,7 +846,7 @@ fn test_run_changes_nothing_and_predicts_summary() {
     assert!(!out_dir.exists(), "test run created the destination");
 
     // The real run then does what the test run predicted.
-    let text = stdout(&arm(&["-sd", src.to_str().unwrap(), "-w", "6"]));
+    let text = stdout(&arm(&["-sd", src.to_str().unwrap(), "-w", "flac:6"]));
     assert!(text.contains("  Ratings written            1  "), "{text}");
     assert!(text.contains("  Skipped                    1\n"), "{text}");
 }
@@ -761,7 +862,7 @@ fn test_run_predicts_read_only_failure() {
     perms.set_readonly(true);
     fs::set_permissions(&path, perms).unwrap();
 
-    let out = arm(&["-sf", path.to_str().unwrap(), "-w", "6", "-t"]);
+    let out = arm(&["-sf", path.to_str().unwrap(), "-w", "flac:6", "-t"]);
     let text = stdout(&out);
     assert!(
         text.contains("would FAIL - the file is read-only"),
@@ -861,8 +962,8 @@ fn check_differ_runs_first_and_does_not_affect_writes() {
         dirs.push(d);
     }
 
-    let plain = stdout(&arm(&["-sd", dirs[0].to_str().unwrap(), "-w", "6"]));
-    let with_cd = stdout(&arm(&["-sd", dirs[1].to_str().unwrap(), "-cd", "-w", "6"]));
+    let plain = stdout(&arm(&["-sd", dirs[0].to_str().unwrap(), "-w", "flac:6"]));
+    let with_cd = stdout(&arm(&["-sd", dirs[1].to_str().unwrap(), "-cd", "-w", "flac:6"]));
 
     // The -cd listing comes first, before any write output.
     let listing = with_cd.find("Files whose ratings differ:").unwrap();

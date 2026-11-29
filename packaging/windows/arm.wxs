@@ -3,8 +3,8 @@
   Windows installer (.msi) for arm, built with the WiX Toolset v5:
 
     wix build packaging/windows/arm.wxs -arch x64 ^
-      -d Version=0.1.0 -d BinDir=target\release -d SourceDir=. ^
-      -o arm-0.1.0-x86_64.msi
+      -d Version=0.1.1 -d BinDir=target\release -d SourceDir=. ^
+      -o arm-0.1.1-x86_64.msi
 
   Installs arm.exe to "C:\Program Files\arm" and adds that folder to the
   system PATH so `arm` works from any new terminal. Uninstalling removes both.
