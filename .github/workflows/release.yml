@@ -121,7 +121,7 @@ jobs:
       - name: Install Flatpak and org.flatpak.Builder (Flathub's build and lint tools)
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak
+          sudo apt-get install -y flatpak dbus
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.flatpak.Builder
       - name: Generate cargo-sources.json from Cargo.lock
@@ -132,8 +132,11 @@ jobs:
           /tmp/venv/bin/pip install --quiet aiohttp tomlkit
           /tmp/venv/bin/python /tmp/flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
       - name: Build from source, offline (as Flathub does)
+        # org.flatpak.Builder drives the host's flatpak (installing the SDK,
+        # building) over the D-Bus session bus, which a headless runner
+        # lacks; dbus-run-session provides a private one.
         run: |
-          flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean \
+          dbus-run-session -- flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean \
             --repo=flatpak-repo flatpak-build "packaging/flatpak/$APP_ID.yml"
           mkdir -p dist
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
@@ -182,10 +185,10 @@ jobs:
       # release: a failure shows as a failed step to fix before submitting.
       - name: Flathub lint (manifest)
         continue-on-error: true
-        run: flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest "flathub/$APP_ID.yml"
+        run: dbus-run-session -- flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest "flathub/$APP_ID.yml"
       - name: Flathub lint (built app)
         continue-on-error: true
-        run: flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo flatpak-repo
+        run: dbus-run-session -- flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo flatpak-repo
 
   windows:
     name: Windows (.msi, .zip)
