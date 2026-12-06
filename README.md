@@ -17,7 +17,7 @@ The installers are not code-signed yet. Windows and macOS show a warning the fir
 ## Usage
 
 ```
-arm (-sf <FILE> | -sd <DIR>) (-c | -cd | -w <N> | -w <EXT>:<N>[,<EXT>:<N>...])... [-sr <N>] [-dd <DIR> [-dr]] [-t] [-l] [-lf <EXT>]
+arm (-sf <FILE> | -sd <DIR>) (-c | -cd | -w <N> | -w <EXT>:<N>[,<EXT>:<N>...])... [-sr <N> | -sr <EXT>:<N>[,<EXT>:<N>...]] [-dd <DIR> [-dr]] [-t] [-l] [-lf <EXT>]
 arm -l
 arm -lf <EXT>
 
@@ -39,6 +39,9 @@ arm -lf <EXT>
                given by its file extension, e.g. -lf mp3 or -lf flac
                (printed first when combined with -c or -w)
   -sr <N>      Only use the rating from location number N (see -l)
+  -sr <EXT>:<N>[,<EXT>:<N>...]
+               As -sr <N>, but with a location per file extension,
+               e.g. -sr mp3:1,flac:6 (add a bare N for all other files)
   -dd <DIR>    With -w, save modified files under DIR and leave the
                originals unchanged (keeps the -sd folder structure)
   -dr          With -dd, replace files that already exist in DIR
@@ -76,6 +79,14 @@ $ arm -l              # find the number: 6 = Vorbis comment FMPS_RATING
 $ arm -sd ~/Music -c -sr 6
 ```
 
+Like `-w`, `-sr` also takes a comma separated list of `<extension>:<location>` pairs, so each format can be read from its own location in one pass:
+
+```
+$ arm -sd ~/Music -c -sr mp3:2,flac:6    # FMPS_RATING in ID3v2 TXXX and in Vorbis comments
+```
+
+Files with any other extension use every location, unless the list also has one bare location number, which is used for every other file (`-sr mp3:2,6`). Each extension may appear only once, and a pair naming a location its format doesn't hold (for example `mp3:6`, because MP3 files can't hold Vorbis comments) is a usage error. Unlike `-w`, `-sr` may name the read-only "other field" locations.
+
 ## Finding files whose ratings differ (`-cd`)
 
 `-cd` lists only files with two or more ratings that aren't effectively the same, and shows all of their ratings in the same format as `-c`. Ratings are compared as 0–5 stars, so POPM 196, `RATING=80` and `FMPS_RATING=0.8` all count as 4 stars and don't differ. As with `-w`, 0 (unrated) values are ignored, and so are values that can't be interpreted. They still appear in a listed file's ratings but are never compared. With `-sr`, only ratings in that location are compared, for example to find files with several POPM frames that disagree. The summary counts files with differing ratings, files with consistent ratings, and files without a rating.
@@ -105,9 +116,9 @@ A single location doesn't suit every format (MP3 files can't hold Vorbis comment
 $ arm -sd ~/Music -w mp3:1,flac:6,m4a:14
 ```
 
-This writes `.mp3` files to the ID3v2 POPM frame (1), `.flac` files to Vorbis comment `FMPS_RATING` (6), and `.m4a` files to the MP4 `rate` atom (14). Files with any other extension are skipped and counted in the summary, unless the list also has one bare location number, which is used for every other file. For example, `-w mp3:1,8` writes `.mp3` files to location 1 and all other files to location 8. Each extension may appear only once, and every pair is checked before any file is read (a bare number is checked per file, as with `-w <N>`): an unknown extension, a location the format can't store (for example `mp3:6`, because MP3 files can't hold Vorbis comments), or a location with no fixed field name is a usage error. `-sr` can't name a location that is also a `-w` target. Extensions that share a format, such as `m4a` and `mp4`, are listed separately.
+This writes `.mp3` files to the ID3v2 POPM frame (1), `.flac` files to Vorbis comment `FMPS_RATING` (6), and `.m4a` files to the MP4 `rate` atom (14). Files with any other extension are skipped and counted in the summary, unless the list also has one bare location number, which is used for every other file. For example, `-w mp3:1,8` writes `.mp3` files to location 1 and all other files to location 8. Each extension may appear only once, and every pair is checked before any file is read (a bare number is checked per file, as with `-w <N>`): an unknown extension, a location the format can't store (for example `mp3:6`, because MP3 files can't hold Vorbis comments), or a location with no fixed field name is a usage error. `-sr` can't name the same location as `-w` for any extension (for example `-w mp3:1 -sr mp3:1`, or `-w 6 -sr flac:6`). Extensions that share a format, such as `m4a` and `mp4`, are listed separately.
 
-- **Which rating is converted:** with `-sr`, the rating in that location. Without it, ratings from every other location are used. If they disagree, the first non-zero rating found is used (read order: ID3v2, Vorbis, APE, MP4), and a `Note` line lists the ratings that were ignored.
+- **Which rating is converted:** with `-sr`, the rating in that location (or in the location `-sr` gives for the file's extension). Without it, ratings from every other location are used. If they disagree, the first non-zero rating found is used (read order: ID3v2, Vorbis, APE, MP4), and a `Note` line lists the ratings that were ignored.
 - **Scales:** POPM 0–255 (whole stars only), FMPS and Quod Libet 0.0–1.0, MP4 `rate` 0–100. A plain `RATING` field keeps an existing 1–5 scale, otherwise it uses 0–100.
 - **Existing entries** in the target location are all updated, keeping their names, for example another player's POPM identifier. If there are none, a standard entry is created: POPM `Windows Media Player 9 Series`, `FMPS_RATING`, `RATING:quodlibet@lists.sacredchao.net`, `RATING`, or MP4 `----:com.apple.iTunes:<name>`.
 - **Skipped files:** files whose extension has no `-w` location, files whose detected format can't hold the target tag type, files with no rating, files rated 0, and files whose target already holds the correct value are all skipped.

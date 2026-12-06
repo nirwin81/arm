@@ -8,11 +8,11 @@ use std::path::PathBuf;
 
 use lofty::file::FileType;
 
-use crate::rating::{ALL_LOCATIONS, Location, format_for_extension};
+use crate::rating::{ALL_LOCATIONS, Location, format_for_extension, locations_for};
 use crate::write::{is_writable_location, unsupported_reason};
 
 pub const USAGE: &str = "\
-Usage: arm (-sf <FILE> | -sd <DIR>) (-c | -cd | -w <N> | -w <EXT>:<N>[,<EXT>:<N>...])... [-sr <N>] [-dd <DIR> [-dr]] [-t] [-l] [-lf <EXT>]
+Usage: arm (-sf <FILE> | -sd <DIR>) (-c | -cd | -w <N> | -w <EXT>:<N>[,<EXT>:<N>...])... [-sr <N> | -sr <EXT>:<N>[,<EXT>:<N>...]] [-dd <DIR> [-dr]] [-t] [-l] [-lf <EXT>]
        arm -l
        arm -lf <EXT>
 
@@ -52,6 +52,12 @@ Options:
                With -w this is the rating that gets converted; without
                it, ratings from all other locations are used; if they
                disagree, the first one found is used
+  -sr <EXT>:<N>[,<EXT>:<N>...]
+               As above, but choose the location by file extension
+               (see -lf), e.g. -sr mp3:1,flac:6 reads .mp3 files from
+               location 1 and .flac files from location 6. Files with
+               other extensions use every location, unless a bare
+               number is also given for them: -sr 8,mp3:1
   -dd <DIR>    With -w: save modified files under DIR instead of
                changing the originals. With -sd, the source folder
                structure is recreated under DIR. Files that already
@@ -81,24 +87,25 @@ pub struct ListFormat {
     pub file_type: FileType,
 }
 
-/// Where `-w` writes the rating for files with one extension.
+/// The location `-w` writes to, or `-sr` reads from, for files with one
+/// extension.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WriteTarget {
+pub struct ExtLocation {
     /// Lower case, without a leading dot.
     pub ext: String,
     pub location: Location,
 }
 
-/// Where `-w` writes ratings: a location per extension, plus an optional
-/// location for every other file (a bare number, as in `-w 6`).
+/// The locations given to `-w` or `-sr`: a location per extension, plus an
+/// optional location for every other file (a bare number, as in `-w 6`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct WritePlan {
-    pub targets: Vec<WriteTarget>,
+pub struct LocationPlan {
+    pub targets: Vec<ExtLocation>,
     pub default: Option<Location>,
 }
 
-impl WritePlan {
-    /// True when `-w` wasn't given.
+impl LocationPlan {
+    /// True when the option wasn't given.
     pub fn is_empty(&self) -> bool {
         self.targets.is_empty() && self.default.is_none()
     }
@@ -126,10 +133,11 @@ pub struct Args {
     pub list: bool,
     /// List the rating locations for one audio format (`-lf`).
     pub list_format: Option<ListFormat>,
-    /// Restrict rating reads to this one location (`-sr`).
-    pub only: Option<Location>,
+    /// Restrict rating reads to one location per file (`-sr`). Empty when
+    /// every location is read.
+    pub only: LocationPlan,
     /// Where to write the rating (`-w`). Empty when not writing.
-    pub write: WritePlan,
+    pub write: LocationPlan,
     /// Save modified files here instead of changing the originals (`-dd`).
     pub dest_dir: Option<PathBuf>,
     /// Replace files that already exist in the destination (`-dr`).
@@ -156,11 +164,12 @@ pub enum CliError {
     SourceRatingWithoutAction,
     InvalidLocation(&'static str, String),
     UnknownFormat(&'static str, String),
-    InvalidWriteTarget(String),
-    DuplicateWriteExt(String),
-    DuplicateWriteDefault,
+    InvalidLocationList(&'static str, String),
+    DuplicateExt(&'static str, String),
+    DuplicateDefault(&'static str),
     NotWritable(Location),
     UnsupportedTarget(String, Location, String),
+    UnsupportedSource(String, Location),
     /// `None`: the location for files without their own `-w` pair.
     SameSourceAndTarget(Option<String>),
     DestWithoutWrite,
@@ -193,20 +202,30 @@ impl fmt::Display for CliError {
                 f,
                 "{flag} extension '{ext}' is not a supported audio file extension (e.g. mp3, flac, m4a, ogg)"
             ),
-            CliError::InvalidWriteTarget(v) => write!(
+            CliError::InvalidLocationList(flag, v) => write!(
                 f,
-                "-w value '{v}' is not a location number or <extension>:<location number> \
-                 (e.g. -w 6 or -w mp3:1,flac:6)"
+                "{flag} value '{v}' is not a location number or <extension>:<location number> \
+                 (e.g. {flag} 6 or {flag} mp3:1,flac:6)"
             ),
-            CliError::DuplicateWriteExt(ext) => {
-                write!(f, "-w names the .{ext} extension more than once")
+            CliError::DuplicateExt(flag, ext) => {
+                write!(f, "{flag} names the .{ext} extension more than once")
             }
-            CliError::DuplicateWriteDefault => {
-                write!(f, "-w gives more than one location without an extension")
+            CliError::DuplicateDefault(flag) => {
+                write!(
+                    f,
+                    "{flag} gives more than one location without an extension"
+                )
             }
             CliError::UnsupportedTarget(ext, loc, why) => write!(
                 f,
                 "-w can't write .{ext} files to location {} ({}): {why} (see -lf {ext})",
+                loc.number(),
+                loc.describe()
+            ),
+            CliError::UnsupportedSource(ext, loc) => write!(
+                f,
+                "-sr can't read .{ext} files from location {} ({}): that format doesn't \
+                 hold it (see -lf {ext})",
                 loc.number(),
                 loc.describe()
             ),
@@ -237,55 +256,63 @@ impl fmt::Display for CliError {
 
 impl std::error::Error for CliError {}
 
-/// Parse a `-w` value: comma separated `<extension>:<location number>` pairs
-/// and at most one bare location number, used for all other files.
-fn write_plan(value: &str) -> Result<WritePlan, CliError> {
-    let mut targets: Vec<WriteTarget> = Vec::new();
+/// Parse a `-w` or `-sr` value: comma separated `<extension>:<location
+/// number>` pairs and at most one bare location number, used for all other
+/// files. `-w` locations must be writable, and each pair's format must be
+/// able to store its location; `-sr` pairs must name a location the format
+/// is read from.
+fn location_plan(flag: &'static str, value: &str) -> Result<LocationPlan, CliError> {
+    let writing = flag == "-w";
+    let mut targets: Vec<ExtLocation> = Vec::new();
     let mut default: Option<Location> = None;
     for pair in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let Some((ext, number)) = pair.split_once(':') else {
-            // A bare number, as in the original `-w <N>`. Whether each
-            // file's format can hold it is decided per file at write time.
+            // A bare number, as in the original `-w <N>` / `-sr <N>`.
+            // Whether each file's format can hold it is decided per file.
             if !pair.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(CliError::InvalidWriteTarget(pair.to_string()));
+                return Err(CliError::InvalidLocationList(flag, pair.to_string()));
             }
             let loc = pair
                 .parse()
                 .ok()
                 .and_then(Location::from_number)
-                .ok_or_else(|| CliError::InvalidLocation("-w", pair.to_string()))?;
-            if !is_writable_location(loc) {
+                .ok_or_else(|| CliError::InvalidLocation(flag, pair.to_string()))?;
+            if writing && !is_writable_location(loc) {
                 return Err(CliError::NotWritable(loc));
             }
             if default.replace(loc).is_some() {
-                return Err(CliError::DuplicateWriteDefault);
+                return Err(CliError::DuplicateDefault(flag));
             }
             continue;
         };
         let ext = ext.trim();
         let file_type =
-            format_for_extension(ext).ok_or_else(|| CliError::UnknownFormat("-w", ext.into()))?;
+            format_for_extension(ext).ok_or_else(|| CliError::UnknownFormat(flag, ext.into()))?;
         let ext = ext.strip_prefix('.').unwrap_or(ext).to_ascii_lowercase();
         let loc = number
             .trim()
             .parse()
             .ok()
             .and_then(Location::from_number)
-            .ok_or_else(|| CliError::InvalidLocation("-w", number.trim().to_string()))?;
-        if !is_writable_location(loc) {
-            return Err(CliError::NotWritable(loc));
-        }
-        if let Some(why) = unsupported_reason(file_type, loc) {
-            return Err(CliError::UnsupportedTarget(ext, loc, why));
+            .ok_or_else(|| CliError::InvalidLocation(flag, number.trim().to_string()))?;
+        if writing {
+            if !is_writable_location(loc) {
+                return Err(CliError::NotWritable(loc));
+            }
+            if let Some(why) = unsupported_reason(file_type, loc) {
+                return Err(CliError::UnsupportedTarget(ext, loc, why));
+            }
+        } else if !locations_for(file_type).contains(&loc) {
+            return Err(CliError::UnsupportedSource(ext, loc));
         }
         if targets.iter().any(|t| t.ext == ext) {
-            return Err(CliError::DuplicateWriteExt(ext));
+            return Err(CliError::DuplicateExt(flag, ext));
         }
-        targets.push(WriteTarget { ext, location: loc });
+        targets.push(ExtLocation { ext, location: loc });
     }
-    let plan = WritePlan { targets, default };
+    let plan = LocationPlan { targets, default };
     if plan.is_empty() {
-        return Err(CliError::InvalidWriteTarget(value.to_string()));
+        return Err(CliError::InvalidLocationList(flag, value.to_string()));
     }
     Ok(plan)
 }
@@ -301,19 +328,11 @@ where
     let mut check_differ = false;
     let mut list = false;
     let mut list_format: Option<ListFormat> = None;
-    let mut only: Option<Location> = None;
-    let mut write = WritePlan::default();
+    let mut only = LocationPlan::default();
+    let mut write = LocationPlan::default();
     let mut dest_dir: Option<PathBuf> = None;
     let mut dest_replace = false;
     let mut test = false;
-
-    fn location(flag: &'static str, value: String) -> Result<Location, CliError> {
-        value
-            .parse()
-            .ok()
-            .and_then(Location::from_number)
-            .ok_or(CliError::InvalidLocation(flag, value))
-    }
 
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -346,9 +365,10 @@ where
             }
             "-sr" => {
                 let value = iter.next().ok_or(CliError::MissingValue("-sr"))?;
-                if only.replace(location("-sr", value)?).is_some() {
+                if !only.is_empty() {
                     return Err(CliError::Duplicate("-sr"));
                 }
+                only = location_plan("-sr", &value)?;
             }
             "-dr" => dest_replace = true,
             "-t" => test = true,
@@ -363,7 +383,7 @@ where
                 if !write.is_empty() {
                     return Err(CliError::Duplicate("-w"));
                 }
-                write = write_plan(&value)?;
+                write = location_plan("-w", &value)?;
             }
             _ => return Err(CliError::Unknown(arg)),
         }
@@ -380,7 +400,7 @@ where
         return Err(CliError::CheckAndCheckDiffer);
     }
     let action = check || check_differ || !write.is_empty();
-    if only.is_some() && !action {
+    if !only.is_empty() && !action {
         return Err(CliError::SourceRatingWithoutAction);
     }
     if test && write.is_empty() {
@@ -392,10 +412,16 @@ where
     if dest_dir.is_some() && write.is_empty() {
         return Err(CliError::DestWithoutWrite);
     }
-    if let Some(t) = write.targets.iter().find(|t| Some(t.location) == only) {
-        return Err(CliError::SameSourceAndTarget(Some(t.ext.clone())));
+    // -sr and -w can't name the same location for any extension, including
+    // through a bare number that covers it.
+    let exts = write.targets.iter().chain(&only.targets).map(|t| &t.ext);
+    for ext in exts {
+        let read = only.location_for(Some(ext));
+        if read.is_some() && read == write.location_for(Some(ext)) {
+            return Err(CliError::SameSourceAndTarget(Some(ext.clone())));
+        }
     }
-    if only.is_some() && write.default == only {
+    if only.default.is_some() && only.default == write.default {
         return Err(CliError::SameSourceAndTarget(None));
     }
     match (&source, action) {
@@ -437,8 +463,8 @@ mod tests {
                 check_differ: false,
                 list: false,
                 list_format: None,
-                only: None,
-                write: WritePlan::default(),
+                only: LocationPlan::default(),
+                write: LocationPlan::default(),
                 dest_dir: None,
                 dest_replace: false,
                 test: false,
@@ -456,8 +482,8 @@ mod tests {
                 check_differ: false,
                 list: false,
                 list_format: None,
-                only: None,
-                write: WritePlan::default(),
+                only: LocationPlan::default(),
+                write: LocationPlan::default(),
                 dest_dir: None,
                 dest_replace: false,
                 test: false,
@@ -488,8 +514,8 @@ mod tests {
                 check_differ: false,
                 list: true,
                 list_format: None,
-                only: None,
-                write: WritePlan::default(),
+                only: LocationPlan::default(),
+                write: LocationPlan::default(),
                 dest_dir: None,
                 dest_replace: false,
                 test: false,
@@ -507,8 +533,11 @@ mod tests {
                 check_differ: false,
                 list: true,
                 list_format: None,
-                only: Location::from_number(1),
-                write: WritePlan::default(),
+                only: LocationPlan {
+                    targets: Vec::new(),
+                    default: Location::from_number(1),
+                },
+                write: LocationPlan::default(),
                 dest_dir: None,
                 dest_replace: false,
                 test: false,
@@ -531,7 +560,7 @@ mod tests {
         );
         assert_eq!(
             p(&["-sf", "a", "-c", "-sr", "x"]),
-            Err(CliError::InvalidLocation("-sr", "x".into()))
+            Err(CliError::InvalidLocationList("-sr", "x".into()))
         );
         assert_eq!(
             p(&["-sf", "a", "-c", "-sr"]),
@@ -553,15 +582,15 @@ mod tests {
         let loc = |n| Location::from_number(n).unwrap();
         assert_eq!(
             args.write,
-            WritePlan {
-                targets: vec![WriteTarget {
+            LocationPlan {
+                targets: vec![ExtLocation {
                     ext: "flac".into(),
                     location: loc(6),
                 }],
                 default: None,
             }
         );
-        assert_eq!(args.only, Location::from_number(8));
+        assert_eq!(args.only.default, Location::from_number(8));
         assert!(!args.check);
 
         assert_eq!(
@@ -602,11 +631,11 @@ mod tests {
 
         assert_eq!(
             p(&["-sd", "m", "-w", "mp3"]),
-            Err(CliError::InvalidWriteTarget("mp3".into()))
+            Err(CliError::InvalidLocationList("-w", "mp3".into()))
         );
         assert_eq!(
             p(&["-sd", "m", "-w", ","]),
-            Err(CliError::InvalidWriteTarget(",".into()))
+            Err(CliError::InvalidLocationList("-w", ",".into()))
         );
         assert_eq!(
             p(&["-sd", "m", "-w", "jpg:1"]),
@@ -614,7 +643,7 @@ mod tests {
         );
         assert_eq!(
             p(&["-sd", "m", "-w", "mp3:1,MP3:2"]),
-            Err(CliError::DuplicateWriteExt("mp3".into()))
+            Err(CliError::DuplicateExt("-w", "mp3".into()))
         );
         assert_eq!(
             p(&["-sd", "m", "-w", "mp3:1", "-w", "flac:6"]),
@@ -642,7 +671,7 @@ mod tests {
         };
         assert_eq!(
             args.write,
-            WritePlan {
+            LocationPlan {
                 targets: Vec::new(),
                 default: Some(loc(6)),
             }
@@ -670,7 +699,7 @@ mod tests {
         assert!(p(&["-sd", "m", "-w", "6,flac:8"]).is_ok());
         assert_eq!(
             p(&["-sd", "m", "-w", "6,8"]),
-            Err(CliError::DuplicateWriteDefault)
+            Err(CliError::DuplicateDefault("-w"))
         );
         assert_eq!(
             p(&["-sd", "m", "-w", "9"]),
@@ -682,7 +711,7 @@ mod tests {
         );
         assert_eq!(
             p(&["-sd", "m", "-w", "-1"]),
-            Err(CliError::InvalidWriteTarget("-1".into()))
+            Err(CliError::InvalidLocationList("-w", "-1".into()))
         );
         assert_eq!(
             p(&["-sd", "m", "-w", "6", "-sr", "6"]),
@@ -692,6 +721,76 @@ mod tests {
         assert_eq!(
             p(&["-sd", "m", "-w", "6,mp3:1", "-sr", "6"]),
             Err(CliError::SameSourceAndTarget(None))
+        );
+    }
+
+    #[test]
+    fn source_rating_list() {
+        let loc = |n| Location::from_number(n).unwrap();
+        let args = match p(&["-sd", "m", "-c", "-sr", "mp3:1, .FLAC:6"]) {
+            Ok(Command::Run(a)) => a,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(args.only.location_for(Some("mp3")), Some(loc(1)));
+        assert_eq!(args.only.location_for(Some("flac")), Some(loc(6)));
+        // Unlisted extensions read every location.
+        assert_eq!(args.only.location_for(Some("ogg")), None);
+
+        // A bare number covers the other files.
+        let args = match p(&["-sd", "m", "-cd", "-sr", "8,mp3:1"]) {
+            Ok(Command::Run(a)) => a,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(args.only.location_for(Some("ogg")), Some(loc(8)));
+        assert_eq!(args.only.location_for(None), Some(loc(8)));
+
+        // Read-only locations are fine for -sr (9 = Vorbis <other field>).
+        assert!(p(&["-sd", "m", "-c", "-sr", "ogg:9"]).is_ok());
+        // ...but the format must hold the location: MP3 has no Vorbis comments.
+        assert_eq!(
+            p(&["-sd", "m", "-c", "-sr", "mp3:6"]),
+            Err(CliError::UnsupportedSource("mp3".into(), loc(6)))
+        );
+        assert_eq!(
+            p(&["-sd", "m", "-c", "-sr", "jpg:1"]),
+            Err(CliError::UnknownFormat("-sr", "jpg".into()))
+        );
+        assert_eq!(
+            p(&["-sd", "m", "-c", "-sr", "mp3:1,mp3:2"]),
+            Err(CliError::DuplicateExt("-sr", "mp3".into()))
+        );
+        assert_eq!(
+            p(&["-sd", "m", "-c", "-sr", "1,2"]),
+            Err(CliError::DuplicateDefault("-sr"))
+        );
+        assert_eq!(
+            p(&["-sd", "m", "-c", "-sr", "mp3"]),
+            Err(CliError::InvalidLocationList("-sr", "mp3".into()))
+        );
+        assert_eq!(
+            p(&["-sd", "m", "-c", "-sr", "mp3:0"]),
+            Err(CliError::InvalidLocation("-sr", "0".into()))
+        );
+        assert_eq!(
+            p(&["-sd", "m", "-c", "-sr", "1", "-sr", "mp3:2"]),
+            Err(CliError::Duplicate("-sr"))
+        );
+
+        // -sr and -w may differ per extension, but never for the same one.
+        assert!(p(&["-sd", "m", "-w", "mp3:1,flac:6", "-sr", "mp3:2,flac:8"]).is_ok());
+        assert_eq!(
+            p(&["-sd", "m", "-w", "mp3:1,flac:6", "-sr", "mp3:2,flac:6"]),
+            Err(CliError::SameSourceAndTarget(Some("flac".into())))
+        );
+        // A bare -w number applies to .flac files listed only in -sr.
+        assert_eq!(
+            p(&["-sd", "m", "-w", "6", "-sr", "flac:6"]),
+            Err(CliError::SameSourceAndTarget(Some("flac".into())))
+        );
+        // A bare -sr number applies to .mp3 files listed only in -w.
+        assert_eq!(
+            p(&["-sd", "m", "-w", "mp3:1", "-sr", "1"]),
+            Err(CliError::SameSourceAndTarget(Some("mp3".into())))
         );
     }
 

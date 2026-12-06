@@ -598,6 +598,69 @@ fn write_several_formats_in_one_pass() {
 }
 
 #[test]
+fn source_rating_per_extension() {
+    let dir = work_dir("sr_multi");
+    // POPM says 4 stars, TXXX:FMPS_Rating says 1.
+    let mp3 = copy_fixture("silence.mp3", &dir, "a.mp3");
+    let mut tag = Id3v2Tag::new();
+    tag.insert(Frame::Popularimeter(PopularimeterFrame::new(
+        "no@email", 196, 0,
+    )));
+    tag.insert(Frame::UserText(ExtendedTextFrame::new(
+        TextEncoding::Latin1,
+        "FMPS_Rating",
+        "0.2",
+    )));
+    tag.save_to_path(&mp3, WriteOptions::default()).unwrap();
+    // RATING says 4 stars, FMPS_RATING says 2.
+    let flac = copy_fixture("silence.flac", &dir, "b.flac");
+    let mut vc = VorbisComments::default();
+    vc.push("RATING".into(), "80".into());
+    vc.push("FMPS_RATING".into(), "0.4".into());
+    vc.save_to_path(&flac, WriteOptions::default()).unwrap();
+    let d = dir.to_str().unwrap();
+
+    // 2 = ID3v2 TXXX:FMPS_RATING, 6 = Vorbis comment FMPS_RATING
+    let out = arm(&["-sd", d, "-c", "-sr", "mp3:2,flac:6"]);
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("Only using rating:"), "{text}");
+    assert!(
+        text.contains("  .mp3 files: location 2: ID3v2 TXXX:FMPS_RATING"),
+        "{text}"
+    );
+    assert!(text.contains("  other files: every location"), "{text}");
+    assert_eq!(text.matches("Rating :").count(), 2, "{text}");
+    assert!(text.contains("[raw value: 0.2]"), "{text}");
+    assert!(text.contains("[raw value: 0.4]"), "{text}");
+    assert!(!text.contains("[raw value: 196]"), "{text}");
+    assert!(!text.contains("[raw value: 80]"), "{text}");
+
+    // Only .mp3 is restricted; .flac files show every rating.
+    let text = stdout(&arm(&["-sd", d, "-c", "-sr", "mp3:2"]));
+    assert_eq!(text.matches("Rating :").count(), 3, "{text}");
+
+    // Each file converts the rating from its own -sr location, with no
+    // "ratings disagree" note. 8 = Vorbis comment RATING, 4 = ID3v2 TXXX:RATING
+    let out = arm(&["-sd", d, "-w", "mp3:4,flac:8", "-sr", "mp3:2,flac:6", "-t"]);
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(!text.contains("Note"), "{text}");
+    assert!(text.contains("would write 1/5 from"), "{text}");
+    assert!(text.contains("would write 2/5 from"), "{text}");
+
+    // Bad -sr values are usage errors; mp3:6 because MP3 has no Vorbis comments.
+    for bad in ["mp3", "mp3:x", "jpg:1", "mp3:1,mp3:2", "mp3:6", "1,2"] {
+        assert_eq!(arm(&["-sd", d, "-c", "-sr", bad]).status.code(), Some(2), "{bad}");
+    }
+    // The same location for one extension in -sr and -w.
+    assert_eq!(
+        arm(&["-sd", d, "-w", "mp3:4,flac:8", "-sr", "flac:8"]).status.code(),
+        Some(2)
+    );
+}
+
+#[test]
 fn write_with_check_and_list() {
     let dir = work_dir("w_combo");
     let path = copy_fixture("silence.flac", &dir, "song.flac");

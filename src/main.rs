@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use cli::{Args, Command, ListFormat, Source};
+use cli::{Args, Command, ListFormat, LocationPlan, Source};
 use integrity::Outcome;
 use rating::{ALL_LOCATIONS, FileTags, Location, RatingFinding};
 use write::SourceDecision;
@@ -63,40 +63,8 @@ fn run(args: &Args) -> u8 {
     if args.test {
         println!("TEST RUN: no files will be changed.");
     }
-    if let Some(loc) = args.only {
-        println!(
-            "Only using rating location {}: {}",
-            loc.number(),
-            loc.describe()
-        );
-    }
-    match (&args.write.targets[..], args.write.default) {
-        ([], None) => {}
-        ([], Some(loc)) => println!(
-            "Writing ratings to location {}: {}",
-            loc.number(),
-            loc.describe()
-        ),
-        (targets, default) => {
-            println!("Writing ratings to:");
-            for t in targets {
-                println!(
-                    "  .{} files: location {}: {}",
-                    t.ext,
-                    t.location.number(),
-                    t.location.describe()
-                );
-            }
-            match default {
-                Some(loc) => println!(
-                    "  other files: location {}: {}",
-                    loc.number(),
-                    loc.describe()
-                ),
-                None => println!("  other files: skipped"),
-            }
-        }
-    }
+    print_plan(&args.only, "Only using rating", "every location");
+    print_plan(&args.write, "Writing ratings to", "skipped");
     if let Some(dd) = &args.dest_dir {
         if dd.exists() && !dd.is_dir() {
             eprintln!(
@@ -129,7 +97,7 @@ fn run(args: &Args) -> u8 {
             }
         );
     }
-    if args.only.is_some() || !args.write.is_empty() {
+    if !args.only.is_empty() || !args.write.is_empty() {
         println!();
     }
 
@@ -166,14 +134,15 @@ fn run(args: &Args) -> u8 {
                     continue;
                 }
             };
-            let shown = shown_findings(&tags, args.only);
+            let only = args.only.location_for(extension(path).as_deref());
+            let shown = shown_findings(&tags, only);
             if shown.is_empty() {
                 summary.cd_without += 1;
             } else if rating::ratings_differ(&shown) {
                 summary.differing += 1;
                 listed += 1;
                 println!();
-                print_report(path, &shown, args.only);
+                print_report(path, &shown, only);
             } else {
                 summary.cd_consistent += 1;
             }
@@ -205,15 +174,17 @@ fn run(args: &Args) -> u8 {
                 }
             };
             let findings = rating::findings(&tags);
+            let ext = extension(path);
+            let only = args.only.location_for(ext.as_deref());
 
             if args.check {
-                let shown = shown_findings(&tags, args.only);
+                let shown = shown_findings(&tags, only);
                 if shown.is_empty() {
                     summary.without_rating += 1;
                 } else {
                     summary.with_rating += 1;
                 }
-                print_report(path, &shown, args.only);
+                print_report(path, &shown, only);
             } else {
                 println!("{}", path.display());
             }
@@ -223,10 +194,6 @@ fn run(args: &Args) -> u8 {
                     .dest_dir
                     .as_deref()
                     .map(|dd| destination(source, dd, path));
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(str::to_ascii_lowercase);
                 let target = args.write.location_for(ext.as_deref());
                 let status = match (target, &dest) {
                     (None, _) => {
@@ -358,7 +325,42 @@ enum Failure {
     Integrity,
 }
 
-/// The file's ratings, limited to the `-sr` location if one was given.
+/// The file's extension in lower case, used to pick its `-w` / `-sr` location.
+fn extension(path: &Path) -> Option<String> {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+}
+
+/// Print the locations given to `-w` or `-sr`. `other` describes what
+/// happens to files whose extension has no location.
+fn print_plan(plan: &LocationPlan, heading: &str, other: &str) {
+    match (&plan.targets[..], plan.default) {
+        ([], None) => {}
+        ([], Some(loc)) => println!("{heading} location {}: {}", loc.number(), loc.describe()),
+        (targets, default) => {
+            println!("{heading}:");
+            for t in targets {
+                println!(
+                    "  .{} files: location {}: {}",
+                    t.ext,
+                    t.location.number(),
+                    t.location.describe()
+                );
+            }
+            match default {
+                Some(loc) => println!(
+                    "  other files: location {}: {}",
+                    loc.number(),
+                    loc.describe()
+                ),
+                None => println!("  other files: {other}"),
+            }
+        }
+    }
+}
+
+/// The file's ratings, limited to its `-sr` location if one applies.
 fn shown_findings(tags: &FileTags, only: Option<Location>) -> Vec<RatingFinding> {
     rating::findings(tags)
         .into_iter()
@@ -493,7 +495,8 @@ fn write_file(
     target: Location,
     notes: &mut Notes,
 ) -> WriteStatus {
-    let (only, test) = (args.only, args.test);
+    let only = args.only.location_for(extension(path).as_deref());
+    let test = args.test;
     let skip = |why: Skip, detail: String| {
         println!("  Write  : skipped - {detail}");
         WriteStatus::Skipped(why)
