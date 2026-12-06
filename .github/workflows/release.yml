@@ -26,6 +26,7 @@ env:
   CARGO_DEB_VERSION: 3.8.0
   CARGO_GENERATE_RPM_VERSION: 0.21.1
   WIX_VERSION: 5.0.2
+  FLATPAK_BUILDER_TOOLS_COMMIT: 9d86d336a39b9af38b86f114b6ce5820fe260f91
 
 jobs:
   version:
@@ -107,6 +108,84 @@ jobs:
           name: dist-linux
           path: dist/*
           if-no-files-found: error
+
+  flatpak:
+    name: Linux (.flatpak + Flathub submission)
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      APP_ID: io.github.nirwin81.arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flatpak and org.flatpak.Builder (Flathub's build and lint tools)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+      - name: Generate cargo-sources.json from Cargo.lock
+        run: |
+          curl -fsSLo /tmp/flatpak-cargo-generator.py \
+            "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/$FLATPAK_BUILDER_TOOLS_COMMIT/cargo/flatpak-cargo-generator.py"
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet aiohttp tomlkit
+          /tmp/venv/bin/python /tmp/flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+      - name: Build from source, offline (as Flathub does)
+        run: |
+          flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean \
+            --repo=flatpak-repo flatpak-build "packaging/flatpak/$APP_ID.yml"
+          mkdir -p dist
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            flatpak-repo "dist/arm-$VERSION-x86_64.flatpak" "$APP_ID"
+          ls -l dist
+      - name: Smoke-test the .flatpak
+        run: |
+          flatpak install --user -y --noninteractive dist/*.flatpak
+          flatpak run "$APP_ID" -V
+          flatpak run "$APP_ID" -l | head -3
+          flatpak uninstall --user -y --noninteractive "$APP_ID"
+      - name: Write the Flathub manifest (source = this exact git commit)
+        run: |
+          mkdir -p flathub
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then tag_line="        tag: $GITHUB_REF_NAME"; else tag_line=""; fi
+          python3 - "$tag_line" <<'EOF'
+          import re, sys
+          src = open("packaging/flatpak/io.github.nirwin81.arm.yml").read()
+          lines = ["      - type: git",
+                   "        url: https://github.com/nirwin81/arm.git"]
+          if sys.argv[1]:
+              lines.append(sys.argv[1])
+          lines += ["        commit: __COMMIT__",
+                    "        x-checker-data:",
+                    "          type: git",
+                    "          tag-pattern: ^v([\\d.]+)$"]
+          out, n = re.subn(r"      # FLATHUB-SOURCE-START.*?# FLATHUB-SOURCE-END\n",
+                           lambda m: "\n".join(lines) + "\n", src, flags=re.S)
+          assert n == 1, "FLATHUB-SOURCE markers not found in the manifest"
+          open("flathub/io.github.nirwin81.arm.yml", "w").write(out)
+          EOF
+          sed -i "s/__COMMIT__/$GITHUB_SHA/" flathub/$APP_ID.yml
+          cp packaging/flatpak/cargo-sources.json flathub/
+          cat flathub/$APP_ID.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-flatpak
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flathub-submission
+          path: flathub/*
+          if-no-files-found: error
+      # Flathub runs these same checks on submissions. They don't block the
+      # release: a failure shows as a failed step to fix before submitting.
+      - name: Flathub lint (manifest)
+        continue-on-error: true
+        run: flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest "flathub/$APP_ID.yml"
+      - name: Flathub lint (built app)
+        continue-on-error: true
+        run: flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo flatpak-repo
 
   windows:
     name: Windows (.msi, .zip)
@@ -205,7 +284,7 @@ jobs:
   release:
     name: Create draft release
     if: github.ref_type == 'tag'
-    needs: [version, linux, windows, macos]
+    needs: [version, linux, flatpak, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

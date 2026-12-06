@@ -1,0 +1,55 @@
+# Flatpak manifest for arm, written to Flathub's rules: built from source,
+# offline, with the Rust SDK extension.
+#
+# This copy builds the working tree (the `type: dir` source below). The
+# Release workflow turns it into the Flathub submission by swapping that
+# source for the tagged git commit; see packaging/README.md.
+#
+# cargo-sources.json (vendored crates, so the build needs no network) is
+# generated from Cargo.lock and is not committed:
+#
+#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+#   flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean \
+#     --repo=flatpak-repo flatpak-build packaging/flatpak/io.github.nirwin81.arm.yml
+
+id: io.github.nirwin81.arm
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: arm
+
+finish-args:
+  # arm is a command line tool that reads and rewrites the tags of audio
+  # files at paths given on the command line, wherever the music library
+  # lives (home, external drives, NAS mounts). A portal can't be used from
+  # a terminal, so it needs the host filesystem.
+  - --filesystem=host
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/arm/cargo
+    CARGO_NET_OFFLINE: "true"
+
+modules:
+  - name: arm
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --locked --verbose
+      - install -Dm755 target/release/arm -t /app/bin/
+      - install -Dm644 packaging/flatpak/io.github.nirwin81.arm.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 LICENSE -t /app/share/licenses/io.github.nirwin81.arm/
+    sources:
+      # FLATHUB-SOURCE-START (replaced by the Release workflow)
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - flatpak-build
+          - flatpak-repo
+          - .flatpak-builder
+      # FLATHUB-SOURCE-END
+      - cargo-sources.json

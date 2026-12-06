@@ -10,6 +10,7 @@ Download the installer for your system from the GitHub Releases page:
 - **macOS:** `arm-<version>-macos-universal.pkg` (Intel and Apple Silicon). It installs `/usr/local/bin/arm`.
 - **Debian / Ubuntu:** `sudo apt install ./arm_<version>-1_amd64.deb`
 - **Fedora / RHEL:** `sudo dnf install ./arm-<version>-1.x86_64.rpm`
+- **Any Linux (Flatpak):** `flatpak install --user arm-<version>-x86_64.flatpak`, then run `flatpak run io.github.nirwin81.arm`.
 - **Other Linux:** unpack `arm-<version>-x86_64-linux.tar.gz` and put `arm` on your `PATH`.
 
 The installers are not code-signed yet. Windows and macOS show a warning the first time; see [packaging/README.md](packaging/README.md). To build from source, run `cargo install --path .`.

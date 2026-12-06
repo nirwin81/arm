@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata, required by Flathub. Add a <release> for every new version. -->
+<component type="console-application">
+  <id>io.github.nirwin81.arm</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>arm</name>
+  <summary>Inspect and convert music ratings</summary>
+  <developer id="io.github.nirwin81">
+    <name>InfiniteSnails</name>
+  </developer>
+
+  <description>
+    <p>
+      arm is a command line tool that reads every rating-like field in audio
+      files (ID3v2 POPM and TXXX frames, Vorbis comments, APE and MP4 tags) and
+      guesses which audio player wrote each one.
+    </p>
+    <ul>
+      <li>List the ratings in a file or a whole music library</li>
+      <li>Find files whose ratings disagree between players</li>
+      <li>Convert ratings to another player's format, with an integrity check after every write</li>
+    </ul>
+    <p>
+      Run it from a terminal with: flatpak run io.github.nirwin81.arm --help
+    </p>
+  </description>
+
+  <url type="homepage">https://github.com/nirwin81/arm</url>
+  <url type="bugtracker">https://github.com/nirwin81/arm/issues</url>
+  <url type="vcs-browser">https://github.com/nirwin81/arm</url>
+
+  <provides>
+    <binary>arm</binary>
+  </provides>
+
+  <categories>
+    <category>Audio</category>
+    <category>ConsoleOnly</category>
+  </categories>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.1" date="2026-11-29">
+      <description>
+        <p>Write the rating to a different location for each file type in one pass, and list which locations apply to a file type.</p>
+      </description>
+    </release>
+  </releases>
+</component>
