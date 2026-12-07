@@ -135,8 +135,11 @@ jobs:
         # org.flatpak.Builder drives the host's flatpak (installing the SDK,
         # building) over the D-Bus session bus, which a headless runner
         # lacks; dbus-run-session provides a private one.
+        # rofiles-fuse (a build-dir dedup optimisation) can't mount FUSE
+        # from inside the Builder sandbox on a GitHub runner, so turn it off.
         run: |
           dbus-run-session -- flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean \
+            --disable-rofiles-fuse \
             --repo=flatpak-repo flatpak-build "packaging/flatpak/$APP_ID.yml"
           mkdir -p dist
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
