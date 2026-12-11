@@ -144,11 +144,7 @@ pub fn target_value(target: Location, stars: f32, existing: &[&RatingFinding]) -
         | Location::Mp4Freeform(k) => match k {
             TextKey::Fmps | TextKey::QuodLibet => unit_string(stars / 5.0),
             TextKey::Plain => {
-                let five_scale = !existing.is_empty()
-                    && existing
-                        .iter()
-                        .all(|f| f.raw.parse::<u32>().is_ok_and(|v| (1..=5).contains(&v)));
-                if five_scale {
+                if five_scale(existing) {
                     (stars.round().max(1.0) as u32).to_string()
                 } else {
                     percent()
@@ -157,6 +153,32 @@ pub fn target_value(target: Location, stars: f32, existing: &[&RatingFinding]) -
             TextKey::Other => unreachable!("'other' locations are rejected before writing"),
         },
     }
+}
+
+/// The star rating `target_value` actually stores, after any rounding the
+/// target's scale forces.
+pub fn stored_stars(target: Location, stars: f32, existing: &[&RatingFinding]) -> f32 {
+    let stars = stars.clamp(0.0, 5.0);
+    match target {
+        Location::Id3v2Popm => stars.round(),
+        Location::Id3v2Txxx(TextKey::Plain)
+        | Location::Vorbis(TextKey::Plain)
+        | Location::Ape(TextKey::Plain)
+        | Location::Mp4Freeform(TextKey::Plain)
+            if five_scale(existing) =>
+        {
+            stars.round().max(1.0)
+        }
+        _ => stars,
+    }
+}
+
+/// Whether the existing plain RATING values all use a 1–5 scale.
+fn five_scale(existing: &[&RatingFinding]) -> bool {
+    !existing.is_empty()
+        && existing
+            .iter()
+            .all(|f| f.raw.parse::<u32>().is_ok_and(|v| (1..=5).contains(&v)))
 }
 
 /// Stars to the POPM byte most players use (whole stars only).
