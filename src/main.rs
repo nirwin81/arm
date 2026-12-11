@@ -532,7 +532,7 @@ fn write_file(
             return skip(
                 Skip::NoRating,
                 match only {
-                    Some(loc) => format!("no rating in location {} to convert", loc.number()),
+                    Some(loc) => format!("no rating in {} to convert", loc.name()),
                     None => "no rating to convert".to_string(),
                 },
             );
@@ -546,8 +546,9 @@ fn write_file(
     let value = write::target_value(target, stars, &existing);
     if !existing.is_empty() && existing.iter().all(|f| f.raw == value) {
         println!(
-            "  Write  : location {} already holds {value}; nothing written",
-            target.number()
+            "  Write  : {} already holds {}/5 (raw value: {value}); nothing written",
+            target.name(),
+            trim_float(write::stored_stars(target, stars, &existing))
         );
         return WriteStatus::UpToDate;
     }
@@ -558,11 +559,12 @@ fn write_file(
         ""
     };
     println!(
-        "  Write  : {}{}/5 from {} -> location {} as {value}{rounded}",
+        "  Write  : {}{}/5 from {} -> {} as {}/5 (raw value: {value}){rounded}",
         if test { "would write " } else { "" },
         trim_float(stars),
         from.join(", "),
-        target.number()
+        target.name(),
+        trim_float(write::stored_stars(target, stars, &existing))
     );
 
     let fail = |why: String| {
@@ -938,7 +940,7 @@ fn print_report(path: &Path, findings: &[RatingFinding], only: Option<Location>)
     println!("{}", path.display());
     if findings.is_empty() {
         match only {
-            Some(loc) => println!("  No rating found in location {}.", loc.number()),
+            Some(loc) => println!("  No rating found in {}.", loc.name()),
             None => println!("  No rating found."),
         }
         return;

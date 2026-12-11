@@ -96,30 +96,42 @@ impl Location {
         n.checked_sub(1).and_then(|i| ALL_LOCATIONS.get(i)).copied()
     }
 
-    /// Where the location is, plus the players that typically use it.
-    pub fn describe(self) -> String {
+    /// Where the location is, e.g. "Vorbis comment RATING".
+    pub fn name(self) -> String {
         fn field(prefix: &str, key: TextKey) -> String {
             match key {
-                TextKey::Fmps => format!("{prefix}FMPS_RATING (Clementine, Strawberry, Amarok)"),
-                TextKey::QuodLibet => {
-                    format!("{prefix}RATING:<identifier> (Quod Libet / Ex Falso)")
-                }
-                TextKey::Plain => {
-                    format!("{prefix}RATING (foobar2000, Mp3tag, MusicBee, MediaMonkey)")
-                }
+                TextKey::Fmps => format!("{prefix}FMPS_RATING"),
+                TextKey::QuodLibet => format!("{prefix}RATING:<identifier>"),
+                TextKey::Plain => format!("{prefix}RATING"),
                 TextKey::Other => format!("{prefix}<other field containing \"rating\">"),
             }
         }
         match self {
-            Location::Id3v2Popm => {
-                "ID3v2 POPM frame (MediaMonkey, Winamp, Windows Media Player, ...)".to_string()
-            }
+            Location::Id3v2Popm => "ID3v2 POPM frame".to_string(),
             Location::Id3v2Txxx(k) => field("ID3v2 TXXX:", k),
             Location::Vorbis(k) => field("Vorbis comment ", k),
             Location::Ape(k) => field("APE item ", k),
-            Location::Mp4Rate => "MP4 'rate' atom (MediaMonkey, MusicBee, Mp3tag)".to_string(),
+            Location::Mp4Rate => "MP4 'rate' atom".to_string(),
             Location::Mp4Freeform(k) => field("MP4 freeform atom ----:<mean>:", k),
         }
+    }
+
+    /// Where the location is, plus the players that typically use it.
+    pub fn describe(self) -> String {
+        let players = match self {
+            Location::Id3v2Popm => " (MediaMonkey, Winamp, Windows Media Player, ...)",
+            Location::Mp4Rate => " (MediaMonkey, MusicBee, Mp3tag)",
+            Location::Id3v2Txxx(k)
+            | Location::Vorbis(k)
+            | Location::Ape(k)
+            | Location::Mp4Freeform(k) => match k {
+                TextKey::Fmps => " (Clementine, Strawberry, Amarok)",
+                TextKey::QuodLibet => " (Quod Libet / Ex Falso)",
+                TextKey::Plain => " (foobar2000, Mp3tag, MusicBee, MediaMonkey)",
+                TextKey::Other => "",
+            },
+        };
+        format!("{}{players}", self.name())
     }
 }
 

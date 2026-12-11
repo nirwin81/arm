@@ -311,7 +311,7 @@ fn source_rating_limits_to_one_location() {
 
     // 1 = ID3v2 POPM, which this file doesn't have
     let text = stdout(&arm(&["-sf", p, "-c", "-sr", "1"]));
-    assert!(text.contains("No rating found in location 1."), "{text}");
+    assert!(text.contains("No rating found in ID3v2 POPM frame."), "{text}");
 
     // -l combined with -c prints the list first, then the report.
     let text = stdout(&arm(&["-l", "-sf", p, "-c"]));
@@ -348,7 +348,7 @@ fn write_converts_flac_rating_to_fmps() {
     let text = stdout(&out);
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(
-        text.contains("4/5 from Vorbis comment RATING -> location 6 as 0.8"),
+        text.contains("4/5 from Vorbis comment RATING -> Vorbis comment FMPS_RATING as 4/5 (raw value: 0.8)"),
         "{text}"
     );
     assert!(text.contains("Integrity check: passed"), "{text}");
@@ -365,7 +365,7 @@ fn write_converts_flac_rating_to_fmps() {
     // Running again (with the original bare-number form) finds nothing to do.
     let text = stdout(&arm(&["-sf", p, "-w", "6"]));
     assert!(
-        text.contains("already holds 0.8; nothing written"),
+        text.contains("Vorbis comment FMPS_RATING already holds 4/5 (raw value: 0.8); nothing written"),
         "{text}"
     );
 }
@@ -386,7 +386,7 @@ fn write_mp3_popm_from_fmps_keeps_id3v23() {
 
     let text = stdout(&arm(&["-sf", p, "-w", "mp3:1"]));
     assert!(
-        text.contains("3/5 from ID3v2 TXXX:FMPS_Rating -> location 1 as 128"),
+        text.contains("3/5 from ID3v2 TXXX:FMPS_Rating -> ID3v2 POPM frame as 3/5 (raw value: 128)"),
         "{text}"
     );
     assert!(text.contains("Integrity check: passed"), "{text}");
@@ -418,7 +418,7 @@ fn write_m4a_and_ogg() {
     ilst.save_to_path(&m4a, WriteOptions::default()).unwrap();
     // 15 = MP4 freeform FMPS_RATING
     let text = stdout(&arm(&["-sf", m4a.to_str().unwrap(), "-w", "m4a:15"]));
-    assert!(text.contains("-> location 15 as 1.0"), "{text}");
+    assert!(text.contains("-> MP4 freeform atom ----:<mean>:FMPS_RATING as 5/5 (raw value: 1.0)"), "{text}");
     assert!(text.contains("Integrity check: passed"), "{text}");
     assert!(
         text.contains("[ok]     audio data unchanged (MP4 media data"),
@@ -432,7 +432,7 @@ fn write_m4a_and_ogg() {
     // 8 = Vorbis comment RATING (written on the 0-100 scale)
     let text = stdout(&arm(&["-sf", ogg.to_str().unwrap(), "-w", "ogg:8"]));
     assert!(
-        text.contains("2/5 from Vorbis comment FMPS_RATING -> location 8 as 40"),
+        text.contains("2/5 from Vorbis comment FMPS_RATING -> Vorbis comment RATING as 2/5 (raw value: 40)"),
         "{text}"
     );
     assert!(text.contains("Integrity check: passed"), "{text}");
@@ -480,7 +480,7 @@ fn write_skips_unsupported_conflicting_and_unrated() {
     // POPM says 4 stars, FMPS says 1: -sr picks the FMPS one.
     let text = stdout(&arm(&["-sf", mp3.to_str().unwrap(), "-w", "mp3:4", "-sr", "2"]));
     assert!(!text.contains("Note"), "{text}");
-    assert!(text.contains("-> location 4 as 20"), "{text}");
+    assert!(text.contains("-> ID3v2 TXXX:RATING as 1/5 (raw value: 20)"), "{text}");
     assert!(text.contains("Integrity check: passed"), "{text}");
     // Without -sr the first one found (POPM) is used, and that is logged.
     let text = stdout(&arm(&["-sf", mp3.to_str().unwrap(), "-w", "mp3:4"]));
@@ -493,7 +493,7 @@ fn write_skips_unsupported_conflicting_and_unrated() {
         "{text}"
     );
     assert!(text.contains("4/5 from ID3v2 POPM"), "{text}");
-    assert!(text.contains("-> location 4 as 80"), "{text}");
+    assert!(text.contains("-> ID3v2 TXXX:RATING as 4/5 (raw value: 80)"), "{text}");
     assert!(text.contains("Integrity check: passed"), "{text}");
 
     let mut vc = VorbisComments::default();
@@ -567,8 +567,8 @@ fn write_several_formats_in_one_pass() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("  .mp3 files: location 2: ID3v2 TXXX:FMPS_RATING"), "{text}");
     assert!(text.contains("  .flac files: location 6: Vorbis comment FMPS_RATING"), "{text}");
-    assert!(text.contains("-> location 2 as 0.8"), "{text}");
-    assert!(text.contains("-> location 6 as 0.8"), "{text}");
+    assert!(text.contains("-> ID3v2 TXXX:FMPS_RATING as 4/5 (raw value: 0.8)"), "{text}");
+    assert!(text.contains("-> Vorbis comment FMPS_RATING as 4/5 (raw value: 0.8)"), "{text}");
     assert!(
         text.contains("skipped - -w gives no location for .ogg files"),
         "{text}"
@@ -870,7 +870,7 @@ fn test_run_changes_nothing_and_predicts_summary() {
         "{text}"
     );
     assert!(
-        text.contains("Write  : would write 4/5 from Vorbis comment RATING -> location 6 as 0.8"),
+        text.contains("Write  : would write 4/5 from Vorbis comment RATING -> Vorbis comment FMPS_RATING as 4/5 (raw value: 0.8)"),
         "{text}"
     );
     assert!(
