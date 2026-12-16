@@ -73,8 +73,8 @@ fn run(args: &Args) -> u8 {
             );
             return EXIT_USAGE;
         }
-        if let Source::Dir(sd) = source
-            && same_file(sd, dd)
+        if let Source::Dir(dirs) = source
+            && dirs.iter().any(|sd| same_file(sd, dd))
         {
             eprintln!(
                 "error: the destination directory is the source directory; \
@@ -707,11 +707,15 @@ fn verify_and_report(
 }
 
 /// Where a modified copy of `path` goes under the destination directory:
-/// the same path relative to the source directory, or just the file name
-/// for a single source file.
+/// the same path relative to the source directory it was found in (the
+/// most specific one, if several contain it), or just the file name for a
+/// single source file.
 fn destination(source: &Source, dest_dir: &Path, path: &Path) -> PathBuf {
     let relative = match source {
-        Source::Dir(sd) => path.strip_prefix(sd).ok(),
+        Source::Dir(dirs) => dirs
+            .iter()
+            .filter_map(|sd| path.strip_prefix(sd).ok())
+            .min_by_key(|rel| rel.components().count()),
         Source::File(_) => None,
     };
     match relative {
@@ -893,17 +897,37 @@ fn resolve_files(source: &Source) -> Result<Vec<PathBuf>, String> {
                 ))
             }
         }
-        Source::Dir(dir) => {
-            if !dir.is_dir() {
+        Source::Dir(dirs) => {
+            // Check every directory before scanning any, so a typo in the
+            // last one is reported straight away.
+            if let Some(dir) = dirs.iter().find(|d| !d.is_dir()) {
                 return Err(format!(
                     "source directory '{}' does not exist or is not a directory",
                     dir.display()
                 ));
             }
-            scan::collect_audio_files(dir, &mut |p, e| {
-                eprintln!("warning: skipping '{}': {e}", p.display())
-            })
-            .map_err(|e| format!("cannot read directory '{}': {e}", dir.display()))
+            let mut files = Vec::new();
+            for dir in dirs {
+                files.extend(
+                    scan::collect_audio_files(dir, &mut |p, e| {
+                        eprintln!("warning: skipping '{}': {e}", p.display())
+                    })
+                    .map_err(|e| format!("cannot read directory '{}': {e}", dir.display()))?,
+                );
+            }
+            // Directories may overlap (the same one twice, or one inside
+            // another); process each file once, keeping the first. Only the
+            // containing folder is canonicalised, so two symlinks to one
+            // file are still processed separately, as with a single -sd.
+            let mut seen = std::collections::HashSet::new();
+            files.retain(|f| {
+                let key = match (f.parent().map(fs::canonicalize), f.file_name()) {
+                    (Some(Ok(parent)), Some(name)) => parent.join(name),
+                    _ => f.clone(),
+                };
+                seen.insert(key)
+            });
+            Ok(files)
         }
     }
 }

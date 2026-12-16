@@ -1,10 +1,10 @@
 [package]
 name = "arm"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Inspect, compare and convert the ratings stored in audio files"
 license = "GPL-3.0-or-later"
-authors = ["InfiniteSnails"]
+authors = ["nirwin81"]
 readme = "README.md"
 keywords = ["audio", "rating", "tags", "id3", "flac"]
 categories = ["command-line-utilities", "multimedia::audio"]
@@ -20,8 +20,8 @@ strip = true
 
 # Debian package (`cargo deb`), see packaging/README.md.
 [package.metadata.deb]
-maintainer = "InfiniteSnails <InfiniteSnails@gmail.com>"
-copyright = "InfiniteSnails"
+maintainer = "nirwin81 <InfiniteSnails@gmail.com>"
+copyright = "nirwin81"
 license-file = ["LICENSE", "0"]
 section = "sound"
 priority = "optional"

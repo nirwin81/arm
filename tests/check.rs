@@ -170,6 +170,68 @@ fn directory_scan_reports_summary() {
 }
 
 #[test]
+fn several_source_directories() {
+    let dir = work_dir("multi_sd");
+    let a = dir.join("a");
+    let b = dir.join("b");
+    fs::create_dir_all(a.join("sub")).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    for path in [
+        copy_fixture("silence.flac", &a.join("sub"), "one.flac"),
+        copy_fixture("silence.flac", &b, "two.flac"),
+    ] {
+        let mut vc = VorbisComments::default();
+        vc.push("RATING".into(), "80".into());
+        vc.save_to_path(&path, WriteOptions::default()).unwrap();
+    }
+    let (a_s, b_s) = (a.to_str().unwrap(), b.to_str().unwrap());
+
+    let text = stdout(&arm(&["-sd", &format!("{a_s};{b_s}"), "-c"]));
+    assert!(text.contains("one.flac"), "{text}");
+    assert!(text.contains("two.flac"), "{text}");
+    assert!(text.contains("  Files processed            2\n"), "{text}");
+
+    // Overlapping directories process each file once.
+    let sub = a.join("sub");
+    let text = stdout(&arm(&[
+        "-sd",
+        &format!("{a_s};{};{a_s};", sub.to_str().unwrap()),
+        "-c",
+    ]));
+    assert!(text.contains("  Files processed            1\n"), "{text}");
+
+    // A missing directory anywhere in the list is an error.
+    let missing = dir.join("missing");
+    let out = arm(&["-sd", &format!("{a_s};{}", missing.to_str().unwrap()), "-c"]);
+    assert_eq!(out.status.code(), Some(1));
+
+    // With -dd, each file keeps its path relative to its own source folder.
+    let out_dir = dir.join("out");
+    let text = stdout(&arm(&[
+        "-sd",
+        &format!("{a_s};{b_s}"),
+        "-w",
+        "flac:6",
+        "-dd",
+        out_dir.to_str().unwrap(),
+        "-t",
+    ]));
+    for expected in [out_dir.join("sub").join("one.flac"), out_dir.join("two.flac")] {
+        assert!(
+            text.contains(&expected.display().to_string()),
+            "{expected:?} missing from: {text}"
+        );
+    }
+    // The destination can't be any of the source directories.
+    assert_eq!(
+        arm(&["-sd", &format!("{a_s};{b_s}"), "-w", "flac:6", "-dd", b_s])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
 fn usage_errors() {
     assert_eq!(arm(&[]).status.code(), Some(2));
     assert_eq!(arm(&["-sf", "a", "-sd", "b", "-c"]).status.code(), Some(2));

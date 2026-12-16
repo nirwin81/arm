@@ -18,12 +18,14 @@ The installers are not code-signed yet. Windows and macOS show a warning the fir
 ## Usage
 
 ```
-arm (-sf <FILE> | -sd <DIR>) (-c | -cd | -w <N> | -w <EXT>:<N>[,<EXT>:<N>...])... [-sr <N> | -sr <EXT>:<N>[,<EXT>:<N>...]] [-dd <DIR> [-dr]] [-t] [-l] [-lf <EXT>]
+arm (-sf <FILE> | -sd <DIR>[;<DIR>...]) (-c | -cd | -w <N> | -w <EXT>:<N>[,<EXT>:<N>...])... [-sr <N> | -sr <EXT>:<N>[,<EXT>:<N>...]] [-dd <DIR> [-dr]] [-t] [-l] [-lf <EXT>]
 arm -l
 arm -lf <EXT>
 
   -sf <FILE>   Source file to process
-  -sd <DIR>    Source directory to process (searched recursively)
+  -sd <DIR>[;<DIR>...]
+               Source directory to process (searched recursively);
+               Separate several with ';', e.g. -sd "Music;Podcasts"
   -c           Check the rating stored in each file and report which
                audio player(s) most likely set it
   -cd          List only files with several ratings that differ,
@@ -44,7 +46,8 @@ arm -lf <EXT>
                As -sr <N>, but with a location per file extension,
                e.g. -sr mp3:1,flac:6 (add a bare N for all other files)
   -dd <DIR>    With -w, save modified files under DIR and leave the
-               originals unchanged (keeps the -sd folder structure)
+               originals unchanged (keeps the folder structure of each
+               -sd directory, merged directly under DIR)
   -dr          With -dd, replace files that already exist in DIR
   -t           With -w, test run: simulate everything, change nothing
 ```

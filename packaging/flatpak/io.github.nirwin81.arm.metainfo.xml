@@ -8,7 +8,7 @@
   <name>arm</name>
   <summary>Inspect and convert music ratings</summary>
   <developer id="io.github.nirwin81">
-    <name>InfiniteSnails</name>
+    <name>nirwin81</name>
   </developer>
 
   <description>
@@ -43,6 +43,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.2" date="2026-12-11">
+      <description>
+        <p>Process several source directories in one run by separating them with ';' in -sd.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-11-29">
       <description>
         <p>Write the rating to a different location for each file type in one pass, and list which locations apply to a file type.</p>

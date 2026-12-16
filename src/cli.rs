@@ -12,13 +12,17 @@ use crate::rating::{ALL_LOCATIONS, Location, format_for_extension, locations_for
 use crate::write::{is_writable_location, unsupported_reason};
 
 pub const USAGE: &str = "\
-Usage: arm (-sf <FILE> | -sd <DIR>) (-c | -cd | -w <N> | -w <EXT>:<N>[,<EXT>:<N>...])... [-sr <N> | -sr <EXT>:<N>[,<EXT>:<N>...]] [-dd <DIR> [-dr]] [-t] [-l] [-lf <EXT>]
+Usage: arm (-sf <FILE> | -sd <DIR>[;<DIR>...]) (-c | -cd | -w <N> | -w <EXT>:<N>[,<EXT>:<N>...])... [-sr <N> | -sr <EXT>:<N>[,<EXT>:<N>...]] [-dd <DIR> [-dr]] [-t] [-l] [-lf <EXT>]
        arm -l
        arm -lf <EXT>
 
 Source (exactly one required, unless only -l and/or -lf are given):
   -sf <FILE>   Source file to process
-  -sd <DIR>    Source directory to process (searched recursively)
+  -sd <DIR>[;<DIR>...]
+               Source directory to process (searched recursively).
+               Separate several directories with ';', e.g.
+               -sd "Music;Podcasts" (quote it so the shell doesn't
+               treat ';' as the end of the command)
 
 Actions:
   -c           Check the rating stored in each file and report which
@@ -60,8 +64,10 @@ Options:
                number is also given for them: -sr 8,mp3:1
   -dd <DIR>    With -w: save modified files under DIR instead of
                changing the originals. With -sd, the source folder
-               structure is recreated under DIR. Files that already
-               exist in DIR are skipped unless -dr is given
+               structure is recreated under DIR (with several source
+               directories, the contents of each go directly under
+               DIR). Files that already exist in DIR are skipped
+               unless -dr is given
   -dr          With -dd: replace files that already exist in DIR
   -t           Test run, with -w: go through the whole process,
                writing each rating to a temporary copy and checking
@@ -76,7 +82,8 @@ Other:
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     File(PathBuf),
-    Dir(PathBuf),
+    /// One or more directories (`-sd a;b`), never empty.
+    Dir(Vec<PathBuf>),
 }
 
 /// An audio format named by its file extension (`-lf`).
@@ -323,7 +330,7 @@ where
     I: IntoIterator<Item = String>,
 {
     let mut file: Option<PathBuf> = None;
-    let mut dir: Option<PathBuf> = None;
+    let mut dir: Option<Vec<PathBuf>> = None;
     let mut check = false;
     let mut check_differ = false;
     let mut list = false;
@@ -347,7 +354,15 @@ where
             }
             "-sd" => {
                 let value = iter.next().ok_or(CliError::MissingValue("-sd"))?;
-                if dir.replace(PathBuf::from(value)).is_some() {
+                let dirs: Vec<PathBuf> = value
+                    .split(';')
+                    .filter(|d| !d.trim().is_empty())
+                    .map(PathBuf::from)
+                    .collect();
+                if dirs.is_empty() {
+                    return Err(CliError::MissingValue("-sd"));
+                }
+                if dir.replace(dirs).is_some() {
                     return Err(CliError::Duplicate("-sd"));
                 }
             }
@@ -477,7 +492,7 @@ mod tests {
         assert_eq!(
             p(&["-c", "-sd", "music"]),
             Ok(Command::Run(Args {
-                source: Some(Source::Dir("music".into())),
+                source: Some(Source::Dir(vec!["music".into()])),
                 check: true,
                 check_differ: false,
                 list: false,
@@ -489,6 +504,19 @@ mod tests {
                 test: false,
             }))
         );
+    }
+
+    #[test]
+    fn several_dirs() {
+        let Ok(Command::Run(args)) = p(&["-c", "-sd", "a;b c; ;d/e;"]) else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            args.source,
+            Some(Source::Dir(vec!["a".into(), "b c".into(), "d/e".into()]))
+        );
+        assert_eq!(p(&["-c", "-sd", ";"]), Err(CliError::MissingValue("-sd")));
+        assert_eq!(p(&["-c", "-sd", ""]), Err(CliError::MissingValue("-sd")));
     }
 
     #[test]
