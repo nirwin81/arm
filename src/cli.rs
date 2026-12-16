@@ -21,7 +21,7 @@ Source (exactly one required, unless only -l and/or -lf are given):
   -sd <DIR>[;<DIR>...]
                Source directory to process (searched recursively).
                Separate several directories with ';', e.g.
-               -sd "Music;Podcasts" (quote it so the shell doesn't
+               -sd \"Music;Podcasts\" (quote it so the shell doesn't
                treat ';' as the end of the command)
 
 Actions:
